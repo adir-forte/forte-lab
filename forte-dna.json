@@ -1,0 +1,198 @@
+{
+  "meta": {
+    "name": "Forte — Dark Editorial with Dimensional Type",
+    "description": "Transposition of the ogroup DNA onto Forte's brand. The structural layer (composition, rhythm, hierarchy method, radius system, interaction logic) is carried over deliberately. The token layer (colour, type, ground) is replaced entirely. The visual_effects layer is authored rather than extracted, since the source had none — this is the part of the test that proves whether the pipeline separates structure from skin.",
+    "source_references": ["01-ogroup-dna.json", "Forte brand direction: #1C1B23 / #3F84FF / #FF3880, cube-heads concept"],
+    "created_at": "2026-08-12",
+    "inheritance_map": {
+      "inherited_from_source": ["spacing.section_rhythm", "layout.fluid_strategy", "layout.alignment_tendency", "shape.radius_system", "typography.type_scale ratios", "composition.hierarchy_method", "components.card_style inversion logic", "the rotated display heading"],
+      "replaced": ["all colour", "all font families", "aesthetic", "brand_voice_in_ui"],
+      "authored_new": ["visual_effects.3d_elements", "visual_effects.shader_effects", "visual_effects.scroll_effects.scroll_triggered_animations scrub behaviour"]
+    }
+  },
+
+  "design_system": {
+    "color": {
+      "palette_type": "dark monochromatic with two chromatic accents",
+      "primary": { "hex": "#1C1B23", "role": "the ground. Where ogroup alternates black and white section by section, Forte holds the dark and modulates its value instead." },
+      "secondary": { "hex": "#FFFFFF", "role": "primary text and the inverted section ground" },
+      "accent": { "hex": "#3F84FF", "role": "primary accent — links, active state, key edge lighting in the 3D scene" },
+      "accent_secondary": { "hex": "#FF3880", "role": "secondary accent — used sparingly, opposite the blue, as rim light and as the second half of the display gradient" },
+      "accent_gradient": { "value": "linear-gradient(to right, #3F84FF, #FF3880)", "role": "inherits the ogroup background-clip:text treatment. Display headings are never flat colour." },
+      "neutral": {
+        "scale": ["#FFFFFF", "#E8E8ED", "#A8A8B3", "#6B6B78", "#3A3944", "#26252E", "#1C1B23"],
+        "usage": "derived from #1C1B23 by lightness steps. #26252E is the raised surface, #3A3944 is the hairline rule, #A8A8B3 is muted label text."
+      },
+      "semantic": {
+        "success": "#3F84FF — reuse the accent rather than introduce green. Forte's brand direction explicitly excludes green.",
+        "warning": "#FF3880",
+        "error": "#FF3880",
+        "info": "#3F84FF"
+      },
+      "surface": { "background": "#1C1B23", "card": "#26252E", "elevated": "#3A3944" },
+      "contrast_strategy": "high contrast held inside a dark range. Inversion happens by lifting a section to near-white rather than by swapping to pure white, so the transition is a step rather than a slam."
+    },
+
+    "typography": {
+      "font_families": {
+        "heading": "Assistant — ASSUMPTION. Forte's established Hebrew face across ELEVEN, Iron Peak and Rashi 14. It is not condensed, so the 0.8 line-height from the source will need tightening to 0.85 and the tracking widening slightly to hold the same optical density. Flag for review: a condensed Hebrew display face would carry the source rhythm more faithfully.",
+        "body": "Assistant",
+        "mono": "not required"
+      },
+      "type_scale": {
+        "display": { "size": "120px desktop / 7.5vw fluid / 70px tablet / 50px mobile", "weight": "700", "line_height": "0.85", "tracking": "-0.01em" },
+        "display_secondary": { "size": "same element, inner span", "weight": "200", "line_height": "0.85", "tracking": "-0.01em", "note": "inherits the source's split-weight signature. 700 over 200." },
+        "heading_1": { "size": "50px", "weight": "600", "line_height": "1.1", "tracking": "0" },
+        "heading_2": { "size": "34px", "weight": "600", "line_height": "1.2", "tracking": "0" },
+        "heading_3": { "size": "24px", "weight": "400", "line_height": "1.3", "tracking": "0" },
+        "stat": { "size": "92px", "weight": "700", "line_height": "1", "tracking": "-0.02em", "note": "inner unit drops to weight 300 and takes #3F84FF, mirroring the source" },
+        "body": { "size": "16px", "weight": "400", "line_height": "1.8", "tracking": "0" },
+        "body_small": { "size": "14px", "weight": "400", "line_height": "1.8", "tracking": "0" },
+        "caption": { "size": "13px", "weight": "400", "line_height": "1.5", "tracking": "0" },
+        "overline": { "size": "13px", "weight": "500", "line_height": "1", "tracking": "0.24em", "note": "tracking reduced from the source's 0.28em because Hebrew tolerates less letter-spacing than Latin uppercase" },
+        "button": { "size": "15px", "weight": "600", "line_height": "1", "tracking": "0.12em" }
+      },
+      "font_style_notes": "The source's luxury signal was extreme tracking on Latin uppercase. That does not transfer to Hebrew — wide tracking damages Hebrew legibility. The equivalent signal here has to come from the other two mechanisms: tight display line-height and weight contrast inside a single heading. Do not compensate by adding a serif or a decorative face."
+    },
+
+    "spacing": {
+      "base_unit": "8px, with section padding authored per section as in the source",
+      "scale": ["8px", "16px", "24px", "32px", "48px", "80px", "120px", "180px", "260px", "360px"],
+      "content_density": "spacious",
+      "section_rhythm": "inherited directly — uneven by design. Hero flush. Work section 120px top. Approach 180/140. Manifesto 360 top and bottom. Contact 260 top. The beat accelerates and decelerates."
+    },
+
+    "layout": {
+      "grid_system": "flex and CSS grid, no formal column system",
+      "max_content_width": "varies per section, 1140px to 1520px, inherited from the source rather than normalised to one container",
+      "columns": "asymmetric splits — 58/42, 18/82, 13/87",
+      "gutter": "24px page padding",
+      "breakpoints": ["1600", "1280", "991", "767", "480"],
+      "fluid_strategy": "inherited — vw units between 992px and 1600px. 120px becomes 7.5vw.",
+      "alignment_tendency": "asymmetric, RTL. The rotated heading anchors the right margin and content sits off-centre left — mirrored from the source, which is LTR."
+    },
+
+    "shape": {
+      "border_radius": { "small": "0px", "medium": "0px", "large": "30px on exactly one corner", "pill": "100% for circular controls only" },
+      "radius_system": "inherited verbatim. Three sharp corners and one soft, with the soft corner rotating position section by section. This is the source's most portable idea and it costs nothing.",
+      "border_usage": "1px hairline at #3A3944, used structurally, allowed to bleed past section edges",
+      "divider_style": "inherited — 1px vertical rule paired with a 52px x 4px accent block at its head, in #3F84FF"
+    },
+
+    "elevation": {
+      "shadow_style": "none",
+      "levels": { "low": "none", "medium": "none", "high": "0 20px 60px rgba(0,0,0,0.5) — reserved for the 3D canvas container only" },
+      "depth_cues": "real depth from the WebGL scene, plus overlapping layers and oversized ghost geometry. No CSS shadows on flat elements — the source proved they are unnecessary."
+    },
+
+    "iconography": { "style": "hairline geometric, 1.5px stroke", "stroke_weight": "1.5px", "size_scale": ["14px", "16px", "20px", "24px"], "preferred_set": "Lucide, with arrows rendered as a 45deg-rotated plus, inherited from the source" },
+
+    "motion": {
+      "easing": "cubic-bezier(0.22, 1, 0.36, 1) for entrances, linear for scroll-scrubbed values",
+      "duration_scale": { "micro": "0.15s", "normal": "0.4s", "macro": "1.2s" },
+      "entrance_pattern": "opacity and 24px rise, 0.8s, staggered 0.08s between siblings",
+      "exit_pattern": "none",
+      "philosophy": "The source's philosophy was minimal-functional with one rhetorical exception. Forte keeps that discipline but relocates the exception: instead of a bar chart, the load-bearing motion is the 3D cube-head responding to scroll. Everything else stays quiet so that one thing reads."
+    },
+
+    "components": {
+      "button_style": "inherited geometry — solid #3F84FF, zero radius, uppercase-equivalent weight 600 at 0.12em, with a pseudo-element width wipe on hover rather than a colour change",
+      "input_style": "inherited — transparent, 1px bottom rule only, no fill",
+      "card_style": "inherited inversion logic — image at rest with a scrim and title overlaid; on hover the image dims to 0.2 and scales 1.25 while detail fades in. The card inverts, it does not lift.",
+      "navigation_pattern": "fixed vertical rail that recolours based on which section is in view, inherited from the source's nav-active-section pattern",
+      "modal_style": "two panels sliding apart from centre, inherited",
+      "list_style": "unstyled flex",
+      "component_notes": "Every component here is the source's component with Forte tokens substituted. If any of them stops working after the substitution, that is a finding about the DNA extraction, not about the component."
+    }
+  },
+
+  "design_style": {
+    "aesthetic": {
+      "mood": ["assured", "engineered", "dark", "precise", "unhurried"],
+      "visual_metaphor": "a cube-head turning in a dark room, lit from two sides",
+      "era_influence": "contemporary dark editorial with a technical undertone",
+      "genre": "boutique creative agency",
+      "personality_traits": ["confident", "self-deprecating", "technical", "direct"],
+      "adjectives": ["dark", "dimensional", "typographic", "spare", "long"]
+    },
+    "visual_language": {
+      "complexity": "moderate — small token set, elaborate composition",
+      "ornamentation": "subtle accents only — hairlines, accent blocks, ghost geometry",
+      "whitespace_usage": "extreme and load-bearing, inherited",
+      "visual_weight_distribution": "asymmetric, anchored by the rotated heading",
+      "focal_strategy": "progressive reveal, one idea per section",
+      "contrast_level": "high, held inside a dark range",
+      "texture_usage": "none in CSS. All texture lives in the WebGL material."
+    },
+    "composition": {
+      "hierarchy_method": "scale contrast and spatial isolation — a 7.5x jump from display to body with nothing between",
+      "balance_type": "asymmetric",
+      "flow_direction": "vertical, RTL, with horizontal interruption from rotated headings",
+      "grouping_strategy": "one idea per full-viewport section",
+      "negative_space_role": "primary"
+    },
+    "imagery": { "photo_treatment": "full-bleed, object-fit cover, gradient scrims", "illustration_style": "none", "graphic_elements": "oversized ghost cube wireframe bled off-canvas, replacing the source's monogram watermark", "pattern_usage": "none", "image_shape": "rectangular with the single-corner 30px radius" },
+    "interaction_feel": { "feedback_style": "opacity and scale, never colour shift", "hover_behavior": "inversion", "transition_personality": "smooth glide, no bounce", "loading_style": "fade and rise on scroll entry", "microinteraction_density": "low" },
+    "brand_voice_in_ui": { "tone": "casual, human, deed-before-promise", "formality": "informal but not jokey", "cta_style": "direct imperative", "empty_state_approach": "plain statement, no apology", "error_tone": "plain, no blame" }
+  },
+
+  "visual_effects": {
+    "overview": {
+      "effect_intensity": "moderate — one heavy element, everything else quiet",
+      "performance_tier": "heavy in the hero only, lightweight elsewhere",
+      "fallback_strategy": "static rendered still of the cube-head under prefers-reduced-motion or when WebGL is unavailable; the rest of the page is unaffected",
+      "primary_technology": "React Three Fiber for the hero, GSAP ScrollTrigger for the flat sections"
+    },
+    "background_effects": {
+      "type": "none",
+      "description": "The source used video. Forte uses the 3D scene instead, so the flat sections stay on solid ground.",
+      "technology": "none",
+      "params": { "color_palette": "#1C1B23", "speed": "n/a", "density": "n/a", "opacity": "1", "blend_mode": "normal" }
+    },
+    "particle_systems": { "enabled": false, "type": "none", "description": "deliberately off. The source had none and adding them would work against the spareness that makes the composition read.", "technology": "none", "params": {} },
+    "3d_elements": {
+      "enabled": true,
+      "type": "hero-model",
+      "description": "AUTHORED, not extracted. The source's signature is a display heading rotated -90deg by CSS transform — rotation that is flat and faked. Forte's brand concept is a cube-head. The transposition is to make that rotation real: a cube-head rendered in WebGL, rotating on scroll, occupying the position the source gives to its rotated heading. This is the single most important line in this file. It is the test of whether structural DNA can survive a change of medium.",
+      "technology": "Three.js via React Three Fiber",
+      "params": {
+        "renderer": "WebGLRenderer, antialias on, dpr clamped to [1, 2], ACESFilmicToneMapping",
+        "lighting": "two-point rim setup — #3F84FF key from upper left, #FF3880 rim from lower right, ambient at 0.15 to keep #1C1B23 readable in shadow",
+        "camera": "PerspectiveCamera, fov 35, positioned to give a slightly low angle so the cube reads as monumental",
+        "materials": "MeshStandardMaterial, metalness 0.2, roughness 0.35 — matte enough to hold the two accent lights as distinct edges rather than blowing to specular white",
+        "geometry": "BoxGeometry as the head, with bevelled edges via a custom geometry or a subtle EdgesGeometry overlay. No CapsuleGeometry — unavailable in the pinned Three.js revision.",
+        "post_processing": ["subtle bloom on the rim lights only, threshold high enough to leave the body matte"],
+        "interaction_model": "scroll-driven rotation on Y with a damped pointer influence on X, so it feels responsive without wandering"
+      }
+    },
+    "shader_effects": {
+      "enabled": true,
+      "type": "custom-GLSL",
+      "description": "AUTHORED. A restrained fragment shader on the cube faces — a slow fbm noise modulating roughness only, never colour. The face should feel like a material, not a screen.",
+      "technology": "ShaderMaterial extending MeshStandardMaterial",
+      "params": { "uniforms": ["uTime", "uScrollProgress"], "vertex_manipulation": "none", "fragment_output": "roughness modulation only", "noise_type": "fbm", "distortion": "none" }
+    },
+    "scroll_effects": {
+      "parallax": { "enabled": true, "layers": "2", "depth_range": "the 3D scene moves at scroll rate; the ghost wireframe behind it at 0.4", "speed_curve": "linear" },
+      "scroll_triggered_animations": {
+        "enabled": true,
+        "trigger_points": "section top hits 70% of viewport height",
+        "animation_type": "fade-up for text, counter for stats, height-scrub for the bar comparison",
+        "scrub_behavior": "AUTHORED — the source fired once and did not scrub. Forte scrubs the cube rotation and the stat bars to scroll position. This is the second deliberate departure and it is what GSAP ScrollTrigger is being tested on."
+      },
+      "scroll_morphing": { "enabled": false, "description": "not used — out of scope for this test" }
+    },
+    "text_effects": {
+      "type": "gradient-fill plus rotation",
+      "description": "inherited — display headings rotated -90deg with background-clip:text, filled #3F84FF to #FF3880. Kept in CSS deliberately, so the contrast between the faked rotation in type and the real rotation in the 3D scene is visible on the same screen.",
+      "technology": "CSS only",
+      "params": { "split_strategy": "none", "animation_per_unit": "none", "stagger": "none", "effect_style": "static rotated gradient text" }
+    },
+    "cursor_effects": { "enabled": false, "type": "none", "description": "off — would compete with the pointer influence on the 3D scene", "params": {} },
+    "image_effects": { "type": "hover-scale-and-dim", "description": "inherited verbatim", "technology": "CSS transitions", "params": { "filter_pipeline": "none", "hover_transform": "scale(1.25)", "reveal_animation": "opacity crossfade 0.4s", "distortion_type": "none" } },
+    "glassmorphism_neumorphism": { "enabled": false, "style": "none", "params": {} },
+    "canvas_drawings": { "enabled": false, "type": "none", "description": "not used", "technology": "none", "params": {} },
+    "svg_animations": { "enabled": false, "type": "none", "description": "not used", "params": {} },
+    "composite_notes": "Three things are inherited from the source and must not be softened: the section rhythm is uneven, the radius system is one corner out of four, and the type scale jumps 7.5x with nothing in between. Two things are authored new and are the actual subject of the test: the 3D hero, and scroll-scrubbed motion. If the build comes back and the 3D feels bolted onto an otherwise unrelated page, the DNA extraction failed to separate structure from skin, and Design DNA is not worth installing. If it reads as one thing, it is."
+  }
+}

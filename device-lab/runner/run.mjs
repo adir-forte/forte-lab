@@ -256,7 +256,11 @@ function makeApi(drv, ctx) {
         if (!/intercept|not interactable|obscured/i.test(e.message)) throw e;
         logs.push(`tap(${sel}): ${e.message.split(':').slice(-1)[0].trim()} → finger tap at its center instead`);
         await t.scrollTo(sel);
-        await t.touchAt(...(await t.eval((s) => { const b = document.querySelector(s).getBoundingClientRect(); return [Math.round(b.x + b.width / 2), Math.round(b.y + b.height / 2)]; }, sel)));
+        // W3C touch action anchored on the element (viewport-coordinate actions deliver nothing on iOS)
+        await drv.actions([{ type: 'pointer', id: 'finger1', parameters: { pointerType: 'touch' }, actions: [
+          { type: 'pointerMove', duration: 0, origin: drv.elementRef(await drv.find(sel)), x: 0, y: 0 },
+          { type: 'pointerDown', button: 0 }, { type: 'pause', duration: 80 }, { type: 'pointerUp', button: 0 },
+        ] }]);
       }
       const end = Date.now() + settleMs;
       let state = 'timeout';
@@ -280,8 +284,8 @@ function makeApi(drv, ctx) {
       if (r.inView) return t.tap(sel);
       return t.touchAt(r.x, r.y);
     },
-    // Experimental: W3C pointer actions with pointerType "touch" at viewport coordinates. In the
-    // 2026-12 calibration this delivered no events on iOS 26.5 Simulator; prefer tap()/touch().
+    // Experimental: W3C touch at viewport coordinates. In the Dec 2026 calibration this delivered no
+    // events at all (both engines); element-anchored touches and Element Click do. Prefer tap()/touch().
     async touchAt(x, y) {
       await drv.actions([{ type: 'pointer', id: 'finger1', parameters: { pointerType: 'touch' }, actions: [
         { type: 'pointerMove', duration: 0, origin: 'viewport', x, y },
@@ -418,7 +422,7 @@ function sessionCaps(udid, runtime) {
   return {
     platformName: 'iOS', browserName: 'Safari',
     'appium:automationName': 'XCUITest', 'appium:udid': udid, 'appium:platformVersion': runtime.version.split('.').slice(0, 2).join('.'),
-    'appium:nativeWebTap': true, 'appium:newCommandTimeout': 900, 'appium:safariInitialUrl': 'about:blank',
+    'appium:nativeWebTap': true, 'appium:newCommandTimeout': 900, 'appium:webviewConnectTimeout': 180000, 'appium:webviewConnectRetries': 20, 'appium:safariInitialUrl': 'about:blank',
     'appium:wdaLaunchTimeout': 600000, 'appium:wdaConnectionTimeout': 600000, 'appium:simulatorStartupTimeout': 600000,
     ...(wda ? { 'appium:usePreinstalledWDA': true, 'appium:prebuiltWDAPath': wda } : {}),
   };

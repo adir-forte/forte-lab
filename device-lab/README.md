@@ -13,8 +13,13 @@ session that can call `gh api` on this repo. No keys, no Mac needed.
 - It is **not a physical iPhone**: it runs on a Mac's CPU/GPU (performance numbers mean nothing),
   no real cellular network, no Face ID / Apple Pay sheet / camera, and no real-finger multi-touch
   (one touch point only). For those, use a real-device cloud (BrowserStack / AWS Device Farm).
-- Taps: `t.tap()` is WebDriver Element Click, which on iOS is delivered as a touch tap. `t.touch()`
-  is an explicit single-finger touch at the element's center (use it for fixed/sticky bars).
+- Two engines drive the same Safari: `appium` (default; Appium XCUITest, taps go through
+  WebDriverAgent as native iOS touches, `nativeWebTap`) and `safaridriver` (Apple's own driver).
+  Measured here (Dec 2026, iOS 26.5 and 18.6 simulators on GitHub runners): with `safaridriver`
+  a tap delivers touchstart (touchend only with the next input) and never a `click`, and W3C touch
+  or mouse actions deliver nothing, so use it only for rendering, screenshots and JS checks.
+  `t.tap()` waits until the page really received the `click` and logs it if it did not.
+  Run `device-lab/examples/calibrate-taps.mjs` to re-measure before trusting tap results.
 
 ## Use
 

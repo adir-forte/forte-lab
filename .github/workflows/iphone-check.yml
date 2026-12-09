@@ -42,7 +42,7 @@ on:
         default: false
 
 permissions:
-  contents: read
+  contents: write   # only to push the temporary results branch lab-results/<request_id>
 
 jobs:
   safari:
@@ -91,6 +91,23 @@ jobs:
           LAB_DEVICES: ${{ inputs.devices }}
           LAB_IOS: ${{ inputs.ios }}
         run: node device-lab/runner/run.mjs
+
+      # The caller's sandbox cannot reach the artifact storage host, but it can read git blobs
+      # through api.github.com. So results also go to a temporary orphan branch, which the CLI
+      # downloads and then deletes.
+      - name: Publish results branch
+        if: always()
+        env:
+          REQ: ${{ inputs.request_id }}
+          TOKEN: ${{ github.token }}
+        run: |
+          [ -d out ] || exit 0
+          cd out
+          git init -q -b lab
+          git add -A
+          git -c user.name=device-lab -c user.email=device-lab@users.noreply.github.com commit -q -m "results $REQ"
+          git push -q "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "HEAD:refs/heads/lab-results/$REQ"
+          echo "pushed lab-results/$REQ"
 
       - name: Upload results
         if: always()

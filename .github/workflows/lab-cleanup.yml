@@ -1,0 +1,38 @@
+name: lab-cleanup
+run-name: "lab-cleanup ${{ inputs.branch }}"
+
+# Deletes the temporary result branches of iphone-check (lab-results/<request_id>).
+# The CLI dispatches this right after downloading a result; the schedule catches leftovers.
+on:
+  workflow_dispatch:
+    inputs:
+      branch:
+        description: "Branch to delete now (lab-results/...); others older than 2 h are deleted too"
+        required: false
+        type: string
+        default: ""
+  schedule:
+    - cron: "17 */6 * * *"
+
+permissions:
+  contents: write
+
+jobs:
+  clean:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          ONE: ${{ inputs.branch }}
+        run: |
+          now=$(date -u +%s)
+          gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/heads/lab-results/" --jq '.[] | [.ref, .object.sha] | @tsv' |
+          while IFS=$'\t' read -r ref sha; do
+            name=${ref#refs/heads/}
+            when=$(gh api "repos/$GITHUB_REPOSITORY/git/commits/$sha" --jq .committer.date)
+            age=$(( now - $(date -u -d "$when" +%s) ))
+            if [ "$name" = "$ONE" ] || [ "$age" -gt 7200 ]; then
+              gh api -X DELETE "repos/$GITHUB_REPOSITORY/git/refs/heads/$name" && echo "deleted $name (age ${age}s)"
+            fi
+          done

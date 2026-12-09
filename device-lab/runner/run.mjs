@@ -45,11 +45,13 @@ function pickRuntime(inv, prefix) {
 function pickDeviceType(inv, runtime, wanted) {
   const supported = new Set((runtime.supportedDeviceTypes || []).map((d) => d.identifier));
   const pool = inv.devicetypes.filter((d) => !supported.size || supported.has(d.identifier));
-  const w = wanted.trim().toLowerCase();
+  const ALIAS = { 'iphone se': 'iPhone SE (3rd generation)', 'se': 'iPhone SE (3rd generation)' };
+  const w = (ALIAS[wanted.trim().toLowerCase()] || wanted).trim().toLowerCase();
   const exact = pool.find((d) => d.name.toLowerCase() === w);
   if (exact) return exact;
   const starts = pool.filter((d) => d.name.toLowerCase().startsWith(w));
-  if (starts.length) return starts[starts.length - 1];
+  const byName = (a, b) => a.name.localeCompare(b.name, undefined, { numeric: true });
+  if (starts.length) return starts.sort(byName)[starts.length - 1];
   const has = pool.filter((d) => d.name.toLowerCase().includes(w));
   if (has.length) return has[has.length - 1];
   throw new Error(`device "${wanted}" not available on iOS ${runtime.version}. Available: ${pool.filter((d) => /iPhone|iPad/.test(d.name)).map((d) => d.name).join(' | ')}`);
@@ -69,20 +71,29 @@ async function bootSim(udid) {
   try {
     sh('xcrun', ['simctl', 'status_bar', udid, 'override', '--time', '9:41', '--batteryState', 'charged', '--batteryLevel', '100', '--cellularBars', '4', '--wifiBars', '3']);
   } catch { log('status_bar override failed (ignored)'); }
-  try {
-    await execFileP('xcrun', ['simctl', 'launch', udid, 'com.apple.mobilesafari'], { timeout: 120000 });
-    await sleep(8000);
-  } catch (e) { log('safari warm-up failed (ignored)', e.message.split('\n')[0]); }
+  for (let i = 1; i <= 4; i += 1) {
+    try {
+      await execFileP('xcrun', ['simctl', 'launch', udid, 'com.apple.mobilesafari'], { timeout: 120000 });
+      await sleep(8000);
+      break;
+    } catch (e) {
+      log(`safari warm-up attempt ${i} failed`, (e.stderr || e.message).toString().split('\n').filter(Boolean).slice(-1)[0]);
+      await sleep(15000);
+    }
+  }
   log('booted', udid, `${Math.round((Date.now() - t0) / 1000)}s`);
   return udid;
 }
 
+const simShotBroken = new Set();
 function simShot(udid, file) {
+  if (simShotBroken.has(udid)) return false;
   try {
-    sh('xcrun', ['simctl', 'io', udid, 'screenshot', '--type=png', file], { timeout: 60000 });
+    sh('xcrun', ['simctl', 'io', udid, 'screenshot', '--type=png', file], { timeout: 90000 });
     return true;
   } catch (e) {
-    log('simctl screenshot failed', e.message.split('\n')[0]);
+    simShotBroken.add(udid);
+    log('simctl screenshot failed; device-frame shots off for this device:', e.message.split('\n')[0]);
     return false;
   }
 }
@@ -344,9 +355,9 @@ async function runDevice(sim, runtime, steps, url) {
   let error = null;
   const drv = new Driver(`http://127.0.0.1:${PORT}`);
   try {
-    udid = sim.udid;
+    udid = createSim(type.name, type, runtime);
     ctx.udid = udid;
-    await sim.booted;
+    await bootSim(udid);
     log('session on', type.name, `iOS ${runtime.version}`);
     let caps;
     for (let attempt = 1; ; attempt += 1) {
@@ -411,13 +422,10 @@ async function main() {
   const drvProc = await startDriver();
   const results = [];
   try {
-    // create and boot every simulator in parallel, then test them one by one
+    // one simulator at a time: two booted simulators starve a 4-core runner (simctl times out)
     const sims = devices.map((wanted) => {
       const type = pickDeviceType(inv, runtime, wanted);
-      const udid = createSim(type.name, type, runtime);
-      const booted = bootSim(udid);
-      booted.catch(() => {});
-      return { wanted, type, udid, booted };
+      return { wanted, type };
     });
     for (const sim of sims) results.push(await runDevice(sim, runtime, steps, url));
   } finally {

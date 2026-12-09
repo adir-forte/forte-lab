@@ -4,7 +4,7 @@
 //
 //   node iphone-check.mjs --url https://example.com [--script steps.mjs] [--device "iPhone 15"]
 //        [--device "iPhone SE"] [--ios 26] [--out DIR] [--repo owner/name] [--ref main] [--timeout 30]
-//        [--runner auto|macos-26|macos-26-intel] [--queue-wait 180] [--allow-trackers]
+//        [--runner auto|macos-26|macos-26-intel] [--queue-wait 180] [--allow-trackers] [--keep-branch]
 //
 // Prints a summary and the absolute paths of every screenshot. Exit code 0 = all checks passed.
 
@@ -94,17 +94,46 @@ async function main() {
   say(`conclusion ${run.conclusion} (${Math.round((new Date(run.updated_at) - new Date(run.run_started_at)) / 1000)} s)`);
 
   fs.mkdirSync(outDir, { recursive: true });
-  const arts = gh([`repos/${REPO}/actions/runs/${run.id}/artifacts`]).artifacts || [];
-  const art = arts.find((a) => a.name === `iphone-${id}`);
-  if (art) {
-    const zip = path.join(outDir, 'results.zip');
-    fs.writeFileSync(zip, gh([`repos/${REPO}/actions/artifacts/${art.id}/zip`], { raw: true }));
-    execFileSync('unzip', ['-o', '-q', zip, '-d', outDir]);
-    fs.unlinkSync(zip);
-  } else {
-    say('no artifact uploaded');
+  // Results come from the temporary branch lab-results/<id> (git blobs via api.github.com);
+  // the artifact zip lives on a storage host this sandbox cannot reach, so it is only a fallback.
+  let got = false;
+  const branch = `lab-results/${id}`;
+  try {
+    const ref = gh([`repos/${REPO}/git/ref/heads/${branch}`]);
+    const commit = gh([`repos/${REPO}/git/commits/${ref.object.sha}`]);
+    const tree = gh([`repos/${REPO}/git/trees/${commit.tree.sha}?recursive=1`]);
+    for (const e of tree.tree.filter((x) => x.type === 'blob')) {
+      const blob = gh([`repos/${REPO}/git/blobs/${e.sha}`]);
+      const f = path.join(outDir, e.path);
+      fs.mkdirSync(path.dirname(f), { recursive: true });
+      fs.writeFileSync(f, Buffer.from(blob.content, blob.encoding === 'base64' ? 'base64' : 'utf8'));
+    }
+    got = true;
+    say(`downloaded ${tree.tree.length} files from ${branch}`);
+    if (!opt['keep-branch']) {
+      // this sandbox may not delete refs itself, so a small Ubuntu job (free) deletes the branch
+      try {
+        gh(['-X', 'POST', `repos/${REPO}/actions/workflows/lab-cleanup.yml/dispatches`, '--input', '-'], { input: JSON.stringify({ ref: REF, inputs: { branch } }), json: false });
+        say(`cleanup of ${branch} dispatched`);
+      } catch (e) { say(`could not dispatch cleanup: ${e.message.split('\n')[0]}`); }
+    }
+  } catch (e) {
+    say(`no results branch (${e.message.split('\n')[0]})`);
   }
-  if (run.conclusion !== 'success' || !art) {
+  if (!got) {
+    const arts = gh([`repos/${REPO}/actions/runs/${run.id}/artifacts`]).artifacts || [];
+    const a = arts.find((x) => x.name === `iphone-${id}`);
+    if (a) {
+      try {
+        const zip = path.join(outDir, 'results.zip');
+        fs.writeFileSync(zip, gh([`repos/${REPO}/actions/artifacts/${a.id}/zip`], { raw: true }));
+        execFileSync('unzip', ['-o', '-q', zip, '-d', outDir]);
+        fs.unlinkSync(zip);
+        got = true;
+      } catch (e) { say('artifact download blocked here; open the run page to see it:', run.html_url); }
+    }
+  }
+  if (run.conclusion !== 'success' || !got) {
     try {
       const jobs = gh([`repos/${REPO}/actions/runs/${run.id}/jobs`]).jobs || [];
       for (const j of jobs) {

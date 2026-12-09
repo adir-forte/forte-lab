@@ -12,26 +12,37 @@ export default async function (t) {
     .map((a) => a.href).filter((h) => !/\/products?\/?$/.test(h)))]);
   t.log('product links', products.slice(0, 8));
   let added = false;
-  const cartish = () => t.eval(() => [...document.querySelectorAll('button, a, input[type=submit]')]
-    .filter((e) => { const r = e.getBoundingClientRect(); const s = (e.innerText || e.value || '') + ' ' + e.className + ' ' + (e.getAttribute('name') || ''); return r.width > 0 && r.height > 0 && /סל|cart|קנ|הזמ/i.test(s); })
-    .slice(0, 12).map((e) => ({ tag: e.tagName.toLowerCase(), text: (e.innerText || e.value || '').trim().slice(0, 40), cls: String(e.className).slice(0, 90), name: e.getAttribute('name'), href: e.getAttribute('href') })));
+  const cartCount = async () => {
+    await t.goto(`${SITE}/cart/`);
+    return t.eval(() => document.querySelectorAll('.cart_item, .woocommerce-cart-form__cart-item, .wc-block-cart-items__row').length);
+  };
   for (const prod of products.slice(0, 2)) {
     await t.goto(prod);
     await t.screenshot('product');
-    t.log('cart-like controls on product page', await cartish());
-    const cartLabel = () => t.eval(() => { const a = document.querySelector('a.hact--cart, a[href$="/cart/"]'); return a ? (a.getAttribute('aria-label') || a.innerText || '').replace(/\s+/g, ' ').trim() : null; });
-    const before = await cartLabel();
-    const sel = await t.eval(() => {
-      const c = ['button.single_add_to_cart_button', 'form.cart button[type=submit]', 'a.add_to_cart_button', 'button[name="add-to-cart"]'];
-      for (const s of c) { const e = document.querySelector(s); if (e && e.getBoundingClientRect().width > 0) return s; }
-      return null;
-    });
-    if (sel) await t.tap(sel); else await t.tapText('הוספה לעגלה', { selector: 'button,a,[role=button]' });
-    added = await t.waitUntil(async () => {
-      const label = await cartLabel();
-      return (label && label !== before && !/ריקה/.test(label)) || t.exists('.woocommerce-message, a.added_to_cart, .add_to_cart_button.added');
-    }, { timeout: 20000 });
-    t.log('cart label before/after', before, await cartLabel(), 'url', await t.url());
+    // every control that says "add to cart", where it sits (fixed bar / inside a form), what it is
+    const cands = await t.eval(() => [...document.querySelectorAll('button, a, input[type=submit], [role=button]')]
+      .filter((e) => /הוספה לעגלה|הוסף לעגלה|add to cart/i.test(e.innerText || e.value || e.getAttribute('aria-label') || ''))
+      .map((e, i) => {
+        e.setAttribute('data-lab-atc', String(i));
+        let fixed = false; for (let p = e; p && p !== document.body; p = p.parentElement) { const ps = getComputedStyle(p).position; if (ps === 'fixed' || ps === 'sticky') { fixed = true; break; } }
+        const f = e.closest('form');
+        const r = e.getBoundingClientRect();
+        return { i, tag: e.tagName.toLowerCase(), type: e.getAttribute('type'), cls: String(e.className).slice(0, 90), name: e.getAttribute('name'), value: e.getAttribute('value'), href: e.getAttribute('href'),
+          text: (e.innerText || e.value || '').replace(/\s+/g, ' ').trim().slice(0, 50), fixed, inForm: !!f, form: f ? { cls: String(f.className).slice(0, 80), action: f.getAttribute('action'), inputs: [...f.querySelectorAll('input,select')].map((x) => `${x.name}=${x.value}`).slice(0, 12) } : null, visible: r.width > 0 && r.height > 0 };
+      }));
+    t.log('add-to-cart candidates', cands);
+    const order = [...cands].sort((a, b) => (b.inForm - a.inForm) || (a.fixed - b.fixed));
+    for (const c of order.slice(0, 3)) {
+      await t.goto(prod);
+      await t.eval((i) => { const e = [...document.querySelectorAll('button, a, input[type=submit], [role=button]')].filter((x) => /הוספה לעגלה|הוסף לעגלה|add to cart/i.test(x.innerText || x.value || x.getAttribute('aria-label') || ''))[i]; if (e) { e.setAttribute('data-lab-go', '1'); if (!c_fixed(e)) e.scrollIntoView({ block: 'center' }); } function c_fixed(e) { for (let p = e; p && p !== document.body; p = p.parentElement) { const ps = getComputedStyle(p).position; if (ps === 'fixed' || ps === 'sticky') return true; } return false; } }, c.i);
+      await t.sleep(600);
+      if (c.fixed) await t.touch('[data-lab-go="1"]'); else await t.tap('[data-lab-go="1"]');
+      await t.sleep(4000);
+      await t.screenshot(`after-tap-candidate-${c.i}`);
+      const n = await cartCount();
+      t.log(`candidate ${c.i} (${c.tag}${c.fixed ? ', fixed bar' : ''}${c.inForm ? ', in form' : ''}) -> cart items: ${n}`);
+      if (n > 0) { added = true; break; }
+    }
     if (added) break;
   }
   t.check('one product added to the cart', added);

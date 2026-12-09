@@ -3,8 +3,8 @@
 // on a GitHub-hosted macOS runner, from any Claude session that can call `gh api`.
 //
 //   node iphone-check.mjs --url https://example.com [--script steps.mjs] [--device "iPhone 15"]
-//        [--device "iPhone SE"] [--ios 26] [--out DIR] [--repo owner/name] [--ref main] [--timeout 30]
-//        [--runner auto|macos-26|macos-26-intel] [--queue-wait 180] [--allow-trackers] [--keep-branch]
+//        [--device "iPhone SE"] [--ios 26] [--out DIR] [--repo owner/name] [--ref main] [--timeout 45]
+//        [--runner auto|macos-26|macos-26-intel] [--allow-trackers] [--keep-branch]
 //
 // Prints a summary and the absolute paths of every screenshot. Exit code 0 = all checks passed.
 
@@ -35,7 +35,7 @@ const deviceList = opt.device.length ? opt.device : ['iPhone 15'];
 const devices = JSON.stringify(deviceList); // one parallel macOS job per device
 const reqId = `${new Date().toISOString().slice(0, 16).replace(/[-:T]/g, '')}-${crypto.randomBytes(3).toString('hex')}`;
 const outDir = path.resolve(opt.out || path.join(os.tmpdir(), 'iphone-lab', reqId));
-const timeoutMin = Number(opt.timeout || 30);
+const timeoutMin = Number(opt.timeout || 45);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const say = (...a) => console.log(`[iphone-check ${new Date().toISOString().slice(11, 19)}]`, ...a);
 
@@ -51,47 +51,48 @@ async function main() {
     if (src.length > 45000) throw new Error('step script too big for a dispatch input (max ~45 KB)');
     scriptB64 = src.toString('base64');
   }
-  // --runner auto (default): Apple-silicon runner first (fast boot); if GitHub has no arm64
-  // capacity within --queue-wait seconds, cancel and use the Intel macOS 26 runner instead.
+  // --runner auto (default): GitHub's Apple-silicon macOS pool is often out of capacity and the
+  // Intel pool is slow, so race both (free in a public repo) and keep whichever finishes first.
   const wantRunner = opt.runner || 'auto';
   const plan = wantRunner === 'auto' ? ['macos-26', 'macos-26-intel'] : [wantRunner];
-  const queueWait = Number(opt['queue-wait'] || 180) * 1000;
-  let run = null;
-  let id = reqId;
+  const runs = [];
   for (let k = 0; k < plan.length; k += 1) {
-    id = k ? `${reqId}-${k}` : reqId;
-    const body = JSON.stringify({ ref: REF, inputs: { request_id: id, url: opt.url || '', script_b64: scriptB64, devices, ios: opt.ios || '', runner: plan[k], allow_trackers: opt['allow-trackers'] === 'true' ? 'true' : 'false' } });
+    const rid = plan.length > 1 ? `${reqId}-${k ? 'i' : 'a'}` : reqId;
+    const body = JSON.stringify({ ref: REF, inputs: { request_id: rid, url: opt.url || '', script_b64: scriptB64, devices, ios: opt.ios || '', runner: plan[k], allow_trackers: opt['allow-trackers'] === 'true' ? 'true' : 'false' } });
     gh(['-X', 'POST', `repos/${REPO}/actions/workflows/${WF}/dispatches`, '--input', '-'], { input: body, json: false });
-    say(`dispatched ${id} on ${REPO} runner=${plan[k]} (${devices})`);
-    run = null;
-    for (let i = 0; i < 40 && !run; i += 1) {
-      await sleep(i ? 5000 : 3000);
-      const r = gh([`repos/${REPO}/actions/workflows/${WF}/runs?event=workflow_dispatch&per_page=30`]);
-      run = (r.workflow_runs || []).find((x) => (x.display_title || x.name || '').endsWith(` ${id}`));
-    }
-    if (!run) throw new Error('run not found after dispatch');
-    say(`run ${run.html_url}`);
-    if (k === plan.length - 1) break;
-    const qEnd = Date.now() + queueWait;
-    let started = false;
-    while (Date.now() < qEnd && !started) {
-      await sleep(10000);
-      const jobs = gh([`repos/${REPO}/actions/runs/${run.id}/jobs`]).jobs || [];
-      started = jobs.some((j) => j.status !== 'queued');
-    }
-    if (started) break;
-    say(`no ${plan[k]} runner after ${queueWait / 1000}s, cancelling and falling back`);
-    try { gh(['-X', 'POST', `repos/${REPO}/actions/runs/${run.id}/cancel`], { json: false }); } catch { /* ignore */ }
+    say(`dispatched ${rid} runner=${plan[k]} devices=${devices}`);
+    runs.push({ id: rid, runner: plan[k], run: null });
   }
+  for (let i = 0; i < 40 && runs.some((r) => !r.run); i += 1) {
+    await sleep(i ? 5000 : 3000);
+    const list = gh([`repos/${REPO}/actions/workflows/${WF}/runs?event=workflow_dispatch&per_page=30`]).workflow_runs || [];
+    for (const r of runs) if (!r.run) { r.run = list.find((x) => (x.display_title || '').endsWith(` ${r.id}`)) || null; if (r.run) say(`${r.runner}: ${r.run.html_url}`); }
+  }
+  if (runs.every((r) => !r.run)) throw new Error('run not found after dispatch');
 
   const end = Date.now() + timeoutMin * 60000;
-  let last = '';
-  while (run.status !== 'completed') {
-    if (Date.now() > end) throw new Error(`timed out after ${timeoutMin} min; run still ${run.status}: ${run.html_url}`);
+  let winner = null;
+  const seen = {};
+  while (!winner) {
+    if (Date.now() > end) throw new Error(`timed out after ${timeoutMin} min: ${runs.map((r) => r.run && r.run.html_url).join(' ')}`);
     await sleep(15000);
-    run = gh([`repos/${REPO}/actions/runs/${run.id}`]);
-    if (run.status !== last) { say(`status ${run.status}`); last = run.status; }
+    for (const r of runs.filter((x) => x.run && !x.done)) {
+      r.run = gh([`repos/${REPO}/actions/runs/${r.run.id}`]);
+      if (seen[r.id] !== r.run.status) { say(`${r.runner}: ${r.run.status}`); seen[r.id] = r.run.status; }
+      if (r.run.status === 'completed') {
+        r.done = true;
+        if (r.run.conclusion === 'success' || runs.every((x) => !x.run || x.done)) { winner = r; break; }
+      }
+    }
   }
+  for (const r of runs) {
+    if (r !== winner && r.run && !r.done) {
+      try { gh(['-X', 'POST', `repos/${REPO}/actions/runs/${r.run.id}/cancel`], { json: false }); say(`cancelled the slower ${r.runner} run`); } catch { /* ignore */ }
+    }
+  }
+  let run = winner.run;
+  const id = winner.id;
+  say(`using ${winner.runner}`);
   say(`conclusion ${run.conclusion} (${Math.round((new Date(run.updated_at) - new Date(run.run_started_at)) / 1000)} s)`);
 
   fs.mkdirSync(outDir, { recursive: true });
@@ -129,8 +130,8 @@ async function main() {
   if (got && !opt['keep-branch']) {
     // this sandbox may not delete refs itself, so a small free Ubuntu job deletes them
     try {
-      gh(['-X', 'POST', `repos/${REPO}/actions/workflows/lab-cleanup.yml/dispatches`, '--input', '-'], { input: JSON.stringify({ ref: REF, inputs: { branch: prefix } }), json: false });
-      say(`cleanup of ${prefix}* dispatched`);
+      gh(['-X', 'POST', `repos/${REPO}/actions/workflows/lab-cleanup.yml/dispatches`, '--input', '-'], { input: JSON.stringify({ ref: REF, inputs: { branch: `lab-results/${reqId}` } }), json: false });
+      say(`cleanup of lab-results/${reqId}* dispatched`);
     } catch (e) { say(`could not dispatch cleanup: ${e.message.split('\n')[0]}`); }
   }
   if (refs.length < deviceList.length) { merged.ok = false; merged.errors.push(`${deviceList.length - refs.length} device job(s) returned no results`); }

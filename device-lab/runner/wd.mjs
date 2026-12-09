@@ -62,7 +62,7 @@ export class Driver {
   title() { return this.req('GET', this.s('/title')); }
   exec(script, args = []) { return this.req('POST', this.s('/execute/sync'), { script, args }); }
   execAsync(script, args = []) { return this.req('POST', this.s('/execute/async'), { script, args }); }
-  screenshot() { return this.req('GET', this.s('/screenshot'), undefined, 60000); }
+  screenshot() { return this.req('GET', this.s('/screenshot'), undefined, 180000); }
 
   async find(css) {
     const v = await this.req('POST', this.s('/element'), { using: 'css selector', value: css });
@@ -75,7 +75,7 @@ export class Driver {
   click(id) { return this.req('POST', this.s(`/element/${id}/click`), {}); }
   clear(id) { return this.req('POST', this.s(`/element/${id}/clear`), {}); }
   sendKeys(id, text) { return this.req('POST', this.s(`/element/${id}/value`), { text }); }
-  elementScreenshot(id) { return this.req('GET', this.s(`/element/${id}/screenshot`), undefined, 60000); }
+  elementScreenshot(id) { return this.req('GET', this.s(`/element/${id}/screenshot`), undefined, 180000); }
   actions(actions) { return this.req('POST', this.s('/actions'), { actions }); }
   releaseActions() { return this.req('DELETE', this.s('/actions')); }
   elementRef(id) { return { [ELEMENT]: id }; }

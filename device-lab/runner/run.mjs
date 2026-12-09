@@ -338,8 +338,8 @@ function makeApi(drv, ctx) {
 let driverProc = null;
 async function restartDriver() {
   try { driverProc && driverProc.kill('SIGKILL'); } catch { /* ignore */ }
-  try { sh('pkill', ['-f', `safaridriver -p ${PORT}`]); } catch { /* none */ }
-  await sleep(1500);
+  try { sh('pkill', ['-9', '-f', `safaridriver -p ${PORT}`]); } catch { /* none */ }
+  await sleep(3000);
   driverProc = await startDriver();
   log('safaridriver restarted');
 }
@@ -349,8 +349,8 @@ async function startDriver() {
   p.stdout.on('data', (d) => fs.appendFileSync(path.join(OUT, 'safaridriver.log'), d));
   p.stderr.on('data', (d) => fs.appendFileSync(path.join(OUT, 'safaridriver.log'), d));
   const drv = new Driver(`http://127.0.0.1:${PORT}`);
-  for (let i = 0; i < 50; i += 1) {
-    try { await drv.status(); return p; } catch { await sleep(200); }
+  for (let i = 0; i < 120; i += 1) {
+    try { await drv.status(); return p; } catch { await sleep(500); }
   }
   throw new Error('safaridriver did not start');
 }
@@ -393,7 +393,7 @@ async function runDevice(sim, runtime, steps, url) {
     ctx.device.caps = caps;
     await drv.setTimeouts({ script: 30000, pageLoad: 120000, implicit: 0 });
     const t = makeApi(drv, ctx);
-    const limit = Number(process.env.LAB_STEP_TIMEOUT_MS || 8 * 60 * 1000);
+    const limit = Number(process.env.LAB_STEP_TIMEOUT_MS || 15 * 60 * 1000);
     await Promise.race([
       steps ? steps(t, { url }) : defaultSteps(t, url),
       sleep(limit).then(() => { throw new Error(`steps exceeded ${limit} ms`); }),

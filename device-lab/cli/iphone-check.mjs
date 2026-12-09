@@ -84,7 +84,14 @@ async function main() {
         if (r.run.conclusion === 'success') { winner = r; break; }
         if (runs.every((x) => !x.run || x.done)) {
           // nothing succeeded: prefer a run that actually ran over one GitHub cancelled for lack of a runner
-          winner = runs.find((x) => x.run && x.run.conclusion !== 'cancelled') || r;
+          // nothing fully succeeded: keep the run that returned results for the most devices
+          let best = -1;
+          for (const x of runs.filter((y) => y.run)) {
+            let n = 0;
+            try { n = (gh([`repos/${REPO}/git/matching-refs/heads/lab-results/${x.id}--d`]) || []).length; } catch { /* none */ }
+            if (n > best) { best = n; winner = x; }
+          }
+          winner = winner || r;
           break;
         }
       }

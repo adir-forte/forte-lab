@@ -18,11 +18,27 @@ export class Driver {
   constructor(base) {
     this.base = base.replace(/\/$/, '');
     this.sid = null;
+    this.alerts = [];
   }
 
   // node:http instead of fetch: fetch (undici) aborts any response slower than 300 s, and creating
   // an Appium session can legitimately take longer than that.
-  req(method, path, body, timeoutMs = 120000) {
+  // A native/JS dialog blocks every command ("unexpected alert open"). Record its text, dismiss it
+  // (Cancel: never confirms anything), and retry the command once. Dialogs land in this.alerts.
+  async req(method, path, body, timeoutMs = 120000) {
+    try {
+      return await this.raw(method, path, body, timeoutMs);
+    } catch (e) {
+      if (!this.sid || !/unexpected alert open/i.test(e.message) || path.includes('/alert')) throw e;
+      let text = null;
+      try { text = await this.raw('GET', this.s('/alert/text'), undefined, 30000); } catch { /* unknown */ }
+      try { await this.raw('POST', this.s('/alert/dismiss'), {}, 30000); } catch { /* ignore */ }
+      this.alerts.push({ at: new Date().toISOString(), text, during: `${method} ${path.replace(/\/session\/[^/]+/, '')}` });
+      return this.raw(method, path, body, timeoutMs);
+    }
+  }
+
+  raw(method, path, body, timeoutMs = 120000) {
     const u = new URL(this.base + path);
     const payload = body === undefined ? null : Buffer.from(JSON.stringify(body));
     return new Promise((resolve, reject) => {

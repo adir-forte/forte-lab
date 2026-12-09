@@ -501,6 +501,7 @@ async function runDevice(sim, runtime, steps, url) {
       if (ctx.created) { try { sh('xcrun', ['simctl', 'delete', udid]); } catch { /* ignore */ } }
     }
   }
+  for (const a of drv.alerts) ctx.logs.push(`dialog dismissed: ${JSON.stringify(a)}`);
   const failed = ctx.checks.filter((c) => !c.pass).length;
   return {
     device: ctx.device, ok: !error && failed === 0, error, seconds: Math.round((Date.now() - started) / 1000),

@@ -30,13 +30,23 @@ on:
         required: false
         type: string
         default: ""
+      runner:
+        description: "GitHub-hosted macOS runner label"
+        required: false
+        type: string
+        default: "macos-26"
+      allow_trackers:
+        description: "Let ad/analytics pixels load (default: blocked, so tests don't pollute clients' Meta/Google data)"
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 jobs:
   safari:
-    runs-on: macos-26
+    runs-on: ${{ inputs.runner || 'macos-26' }}
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v5
@@ -49,6 +59,19 @@ jobs:
           sudo safaridriver --enable
           safaridriver --version || true
           xcrun simctl list runtimes
+
+      - name: Block ad/analytics trackers
+        if: ${{ !inputs.allow_trackers }}
+        run: |
+          # The simulator uses the Mac's resolver, so /etc/hosts applies to Mobile Safari too.
+          printf '%s\n' connect.facebook.net www.facebook.com facebook.com graph.facebook.com \
+            www.googletagmanager.com googletagmanager.com www.google-analytics.com google-analytics.com \
+            region1.google-analytics.com analytics.google.com stats.g.doubleclick.net googleads.g.doubleclick.net \
+            www.googleadservices.com analytics.tiktok.com static.hotjar.com script.hotjar.com \
+            www.clarity.ms clarity.ms snap.licdn.com px.ads.linkedin.com bat.bing.com \
+            | awk '{print "0.0.0.0 " $1}' | sudo tee -a /etc/hosts > /dev/null
+          sudo dscacheutil -flushcache; sudo killall -HUP mDNSResponder || true
+          echo "trackers blocked: $(grep -c '^0.0.0.0' /etc/hosts) hosts"
 
       - name: Write step script
         env:

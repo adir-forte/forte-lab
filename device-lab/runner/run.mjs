@@ -185,7 +185,14 @@ function makeApi(drv, ctx) {
     async tap(sel) {
       await ensure();
       const id = await drv.find(sel);
-      await drv.click(id);
+      try {
+        await drv.click(id);
+      } catch (e) {
+        if (!/intercept|not interactable|obscured/i.test(e.message)) throw e;
+        logs.push(`tap(${sel}): ${e.message.split(':').slice(-1)[0].trim()} → finger tap at its center instead`);
+        await t.scrollTo(sel);
+        await t.touch(sel);
+      }
       await sleep(400);
     },
 

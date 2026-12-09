@@ -49,7 +49,7 @@ async function main() {
     if (src.length > 45000) throw new Error('step script too big for a dispatch input (max ~45 KB)');
     scriptB64 = src.toString('base64');
   }
-  const body = JSON.stringify({ ref: REF, inputs: { request_id: reqId, url: opt.url || '', script_b64: scriptB64, devices, ios: opt.ios || '' } });
+  const body = JSON.stringify({ ref: REF, inputs: { request_id: reqId, url: opt.url || '', script_b64: scriptB64, devices, ios: opt.ios || '', runner: opt.runner || 'macos-26', allow_trackers: opt['allow-trackers'] === 'true' ? 'true' : 'false' } });
   gh(['-X', 'POST', `repos/${REPO}/actions/workflows/${WF}/dispatches`, '--input', '-'], { input: body, json: false });
   say(`dispatched ${reqId} on ${REPO} (${devices})`);
 

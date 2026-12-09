@@ -4,6 +4,7 @@
 //
 //   node iphone-check.mjs --url https://example.com [--script steps.mjs] [--device "iPhone 15"]
 //        [--device "iPhone SE"] [--ios 26] [--out DIR] [--repo owner/name] [--ref main] [--timeout 30]
+//        [--runner auto|macos-26|macos-26-intel] [--queue-wait 180] [--allow-trackers]
 //
 // Prints a summary and the absolute paths of every screenshot. Exit code 0 = all checks passed.
 
@@ -23,7 +24,7 @@ for (let i = 0; i < args.length; i += 1) {
   if (k === 'device') opt.device.push(v); else opt[k] = v;
 }
 if (opt.help || (!opt.url && !opt.script)) {
-  console.log(fs.readFileSync(new URL(import.meta.url)).toString().split('\n').slice(1, 9).join('\n').replace(/^\/\/ ?/gm, ''));
+  console.log(fs.readFileSync(new URL(import.meta.url)).toString().split("\n").slice(1, 10).join('\n').replace(/^\/\/ ?/gm, ''));
   process.exit(opt.help ? 0 : 2);
 }
 
@@ -49,19 +50,38 @@ async function main() {
     if (src.length > 45000) throw new Error('step script too big for a dispatch input (max ~45 KB)');
     scriptB64 = src.toString('base64');
   }
-  const body = JSON.stringify({ ref: REF, inputs: { request_id: reqId, url: opt.url || '', script_b64: scriptB64, devices, ios: opt.ios || '', runner: opt.runner || 'macos-26', allow_trackers: opt['allow-trackers'] === 'true' ? 'true' : 'false' } });
-  gh(['-X', 'POST', `repos/${REPO}/actions/workflows/${WF}/dispatches`, '--input', '-'], { input: body, json: false });
-  say(`dispatched ${reqId} on ${REPO} (${devices})`);
-
-  // find the run by its run-name
+  // --runner auto (default): Apple-silicon runner first (fast boot); if GitHub has no arm64
+  // capacity within --queue-wait seconds, cancel and use the Intel macOS 26 runner instead.
+  const wantRunner = opt.runner || 'auto';
+  const plan = wantRunner === 'auto' ? ['macos-26', 'macos-26-intel'] : [wantRunner];
+  const queueWait = Number(opt['queue-wait'] || 180) * 1000;
   let run = null;
-  for (let i = 0; i < 40 && !run; i += 1) {
-    await sleep(i ? 5000 : 3000);
-    const r = gh([`repos/${REPO}/actions/workflows/${WF}/runs?event=workflow_dispatch&per_page=30`]);
-    run = (r.workflow_runs || []).find((x) => (x.display_title || x.name || '').includes(reqId));
+  let id = reqId;
+  for (let k = 0; k < plan.length; k += 1) {
+    id = k ? `${reqId}-${k}` : reqId;
+    const body = JSON.stringify({ ref: REF, inputs: { request_id: id, url: opt.url || '', script_b64: scriptB64, devices, ios: opt.ios || '', runner: plan[k], allow_trackers: opt['allow-trackers'] === 'true' ? 'true' : 'false' } });
+    gh(['-X', 'POST', `repos/${REPO}/actions/workflows/${WF}/dispatches`, '--input', '-'], { input: body, json: false });
+    say(`dispatched ${id} on ${REPO} runner=${plan[k]} (${devices})`);
+    run = null;
+    for (let i = 0; i < 40 && !run; i += 1) {
+      await sleep(i ? 5000 : 3000);
+      const r = gh([`repos/${REPO}/actions/workflows/${WF}/runs?event=workflow_dispatch&per_page=30`]);
+      run = (r.workflow_runs || []).find((x) => (x.display_title || x.name || '').endsWith(` ${id}`));
+    }
+    if (!run) throw new Error('run not found after dispatch');
+    say(`run ${run.html_url}`);
+    if (k === plan.length - 1) break;
+    const qEnd = Date.now() + queueWait;
+    let started = false;
+    while (Date.now() < qEnd && !started) {
+      await sleep(10000);
+      const jobs = gh([`repos/${REPO}/actions/runs/${run.id}/jobs`]).jobs || [];
+      started = jobs.some((j) => j.status !== 'queued');
+    }
+    if (started) break;
+    say(`no ${plan[k]} runner after ${queueWait / 1000}s, cancelling and falling back`);
+    try { gh(['-X', 'POST', `repos/${REPO}/actions/runs/${run.id}/cancel`], { json: false }); } catch { /* ignore */ }
   }
-  if (!run) throw new Error('run not found after dispatch');
-  say(`run ${run.html_url}`);
 
   const end = Date.now() + timeoutMin * 60000;
   let last = '';
@@ -75,7 +95,7 @@ async function main() {
 
   fs.mkdirSync(outDir, { recursive: true });
   const arts = gh([`repos/${REPO}/actions/runs/${run.id}/artifacts`]).artifacts || [];
-  const art = arts.find((a) => a.name === `iphone-${reqId}`);
+  const art = arts.find((a) => a.name === `iphone-${id}`);
   if (art) {
     const zip = path.join(outDir, 'results.zip');
     fs.writeFileSync(zip, gh([`repos/${REPO}/actions/artifacts/${art.id}/zip`], { raw: true }));

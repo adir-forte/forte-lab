@@ -7,7 +7,8 @@
 //      LAB_DEVICES ("iPhone 15,iPhone SE"), LAB_IOS (runtime version prefix, optional),
 //      LAB_STEP_TIMEOUT_MS (optional, per whole device run, default 8 min)
 
-import { execFileSync, spawn } from 'node:child_process';
+import { execFileSync, execFile, spawn } from 'node:child_process';
+import { promisify } from 'node:util';
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -17,6 +18,7 @@ import { HOOK_JS } from './hooks.mjs';
 const OUT = path.resolve(process.env.OUT_DIR || 'out');
 fs.mkdirSync(OUT, { recursive: true });
 const PORT = 4723 + Math.floor(Math.random() * 200);
+const execFileP = promisify(execFile);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const slug = (s) => String(s).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
 
@@ -53,14 +55,25 @@ function pickDeviceType(inv, runtime, wanted) {
   throw new Error(`device "${wanted}" not available on iOS ${runtime.version}. Available: ${pool.filter((d) => /iPhone|iPad/.test(d.name)).map((d) => d.name).join(' | ')}`);
 }
 
-function bootSim(name, type, runtime) {
+function createSim(name, type, runtime) {
   const udid = sh('xcrun', ['simctl', 'create', `lab ${name}`, type.identifier, runtime.identifier]).trim();
   log('created', name, udid);
-  sh('xcrun', ['simctl', 'boot', udid]);
-  sh('xcrun', ['simctl', 'bootstatus', udid, '-b'], { timeout: 600000 });
+  return udid;
+}
+
+// Boot (first boot of a fresh simulator can take 1-5 min) and warm up Mobile Safari once,
+// so the WebDriver session does not time out on Safari's first launch.
+async function bootSim(udid) {
+  const t0 = Date.now();
+  await execFileP('xcrun', ['simctl', 'bootstatus', udid, '-b'], { timeout: 900000, maxBuffer: 16 * 1024 * 1024 });
   try {
     sh('xcrun', ['simctl', 'status_bar', udid, 'override', '--time', '9:41', '--batteryState', 'charged', '--batteryLevel', '100', '--cellularBars', '4', '--wifiBars', '3']);
-  } catch (e) { log('status_bar override failed (ignored)'); }
+  } catch { log('status_bar override failed (ignored)'); }
+  try {
+    await execFileP('xcrun', ['simctl', 'launch', udid, 'com.apple.mobilesafari'], { timeout: 120000 });
+    await sleep(8000);
+  } catch (e) { log('safari warm-up failed (ignored)', e.message.split('\n')[0]); }
+  log('booted', udid, `${Math.round((Date.now() - t0) / 1000)}s`);
   return udid;
 }
 
@@ -322,8 +335,8 @@ async function defaultSteps(t, url) {
   await t.screenshotPage('page', { max: 4 });
 }
 
-async function runDevice(wanted, inv, runtime, steps, url) {
-  const type = pickDeviceType(inv, runtime, wanted);
+async function runDevice(sim, runtime, steps, url) {
+  const { wanted, type } = sim;
   const prefix = slug(type.name);
   const ctx = { device: { requested: wanted, name: type.name, ios: runtime.version }, prefix, shots: [], checks: [], logs: [] };
   const started = Date.now();
@@ -331,8 +344,9 @@ async function runDevice(wanted, inv, runtime, steps, url) {
   let error = null;
   const drv = new Driver(`http://127.0.0.1:${PORT}`);
   try {
-    udid = bootSim(type.name, type, runtime);
+    udid = sim.udid;
     ctx.udid = udid;
+    await sim.booted;
     log('session on', type.name, `iOS ${runtime.version}`);
     let caps;
     for (let attempt = 1; ; attempt += 1) {
@@ -397,7 +411,15 @@ async function main() {
   const drvProc = await startDriver();
   const results = [];
   try {
-    for (const d of devices) results.push(await runDevice(d, inv, runtime, steps, url));
+    // create and boot every simulator in parallel, then test them one by one
+    const sims = devices.map((wanted) => {
+      const type = pickDeviceType(inv, runtime, wanted);
+      const udid = createSim(type.name, type, runtime);
+      const booted = bootSim(udid);
+      booted.catch(() => {});
+      return { wanted, type, udid, booted };
+    });
+    for (const sim of sims) results.push(await runDevice(sim, runtime, steps, url));
   } finally {
     drvProc.kill();
   }
@@ -407,8 +429,8 @@ async function main() {
   for (const r of results) log(r.device.name, r.ok ? 'OK' : 'FAILED', `${r.checks.filter((c) => c.pass).length}/${r.checks.length} checks`, r.error ? r.error.split('\n')[0] : '');
 }
 
-main().catch((e) => {
+main().then(() => process.exit(process.exitCode || 0)).catch((e) => {
   console.error(e);
   fs.writeFileSync(path.join(OUT, 'summary.json'), JSON.stringify({ ok: false, error: e.stack || e.message }, null, 2));
-  process.exitCode = 1;
+  process.exit(1);
 });

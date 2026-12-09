@@ -75,10 +75,10 @@ injected then); earlier resource loads still appear via Resource Timing (URL onl
 ## Cost and time
 
 - This repo is public, so GitHub-hosted macOS runners cost nothing. In a private repo each run
-  bills about $0.062/min (macOS standard runner), roughly $0.60-1.20 per run.
-- A run takes about 8-25 min: waiting for a macOS runner (Apple-silicon capacity is often short),
-  first boot of a fresh iOS 26 simulator (about 3 min on Apple silicon, 5-8 min on Intel), then the
-  steps (each WebDriver call is slow on Intel). Each device runs as its own parallel job.
+  bills $0.062/min per macOS job, roughly $1-2 per device per run.
+- A run takes about 15-35 min: waiting for a macOS runner (Apple-silicon capacity is often short),
+  first boot of a fresh iOS 26 simulator (about 3 min on Apple silicon, 5-8 min on Intel), Appium +
+  prebuilt WebDriverAgent start (~4 min), then the steps. Each device runs as its own parallel job.
 - Public repo means the run, its inputs and the artifacts (kept 3 days) are visible to anyone.
   Test only public pages here; nothing behind a login, no personal data, no secrets.
 

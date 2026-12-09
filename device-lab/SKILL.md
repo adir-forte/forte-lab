@@ -1,91 +1,85 @@
 ---
 name: iphone-safari-check
-description: Test any web page in real iPhone Safari (Mobile Safari on an iOS Simulator, iOS 26) from a cloud Claude session, with screenshots, taps, typing, DOM/console/network checks. Use whenever a site, landing page, checkout, sticky bar, popup or form must be verified "on iPhone", after any mobile fix, or before telling Adir something works on mobile.
+description: Test any public web page in iPhone Safari (Mobile Safari on an iOS 26 Simulator, on GitHub's macOS runners) from a cloud Claude session - screenshots, real taps, typing, DOM/console/network checks. Use whenever a site, landing page, checkout, sticky bar, popup or form must be verified "on iPhone", after any mobile fix, and before telling Adir something works on mobile.
 ---
 
 # iPhone Safari check (device-lab)
 
-Runs on GitHub-hosted macOS runners from the repo `adir-forte/forte-lab` (folder `device-lab/`).
-Apple's `safaridriver` drives the real Mobile Safari of an iOS Simulator. No keys, no Mac, no cost
-(public repo). One command dispatches, waits, downloads and prints results.
+Lives in the public repo `adir-forte/forte-lab`, folder `device-lab/` (README there has the full API).
+One command dispatches a GitHub Actions run on macOS, boots an iOS Simulator, drives its real Mobile
+Safari, and brings back PASS/FAIL checks, logs and screenshots. No keys, no Mac, no cost.
 
-## What it is, said precisely
+## Say it precisely
 
-- Real Mobile Safari for iOS (iOS 26.x Simulator runtime from Xcode 26), real WebKit, real Safari UI,
-  real iPhone user agent and viewport (iPhone 15: 393 px wide, DPR 3). Good for layout, sticky/fixed
-  bars, safe areas, `vh/dvh`, focus/scroll behaviour, JS errors, what requests a tap sends.
-- Not a physical iPhone: CPU/GPU are the Mac's (no performance conclusions), no Apple Pay sheet,
-  Face ID, camera, real cellular network, or multi-finger gestures. Say "iPhone Safari (iOS Simulator)"
-  when reporting, never "on a real iPhone".
+- It is Apple's real Mobile Safari (iOS 26.5 Simulator runtime, Xcode 26.6): real WebKit, real Safari
+  UI, real iPhone viewport and user agent (iPhone 15: 393x659-695 CSS px, DPR 3; iPhone SE 3rd gen: 375 px,
+  DPR 2). Taps are real iOS touches delivered through Appium's WebDriverAgent (trusted
+  touchstart/touchend/click), so focus, sticky bars, `click` handlers and form submits behave as on a phone.
+- It is NOT a physical iPhone: no real CPU/GPU speed, no cellular network, no Apple Pay/Face ID/camera,
+  one finger only. Report it as "iPhone Safari (iOS Simulator)", never "on a real iPhone".
 
-## Set up in a new session (once)
+## Set up in a session (once)
 
-1. Attach the repo with push access: `add_repo` owner `adir-forte`, repo `forte-lab`, access `push`
-   (load `mcp__claude-code-remote__add_repo` with ToolSearch if deferred), then clone:
+1. Load `mcp__claude-code-remote__add_repo` (ToolSearch if deferred) and attach owner `adir-forte`,
+   repo `forte-lab`, access `push`. Then:
    `git clone --depth 1 https://github.com/adir-forte/forte-lab /home/claude/forte-lab`
-2. Nothing else. `gh api` (REST) is the only transport; no secrets are involved.
+2. That's all: only `gh api` REST is used (dispatch, poll, read git blobs). No secrets anywhere.
 
 ## Run
 
 ```bash
 cd /home/claude/forte-lab
-# screenshots only
 node device-lab/cli/iphone-check.mjs --url https://site.co.il/page/ --device "iPhone 15" --device "iPhone SE" --out <scratchpad>/iphone-lab/<name>
-# scripted flow
 node device-lab/cli/iphone-check.mjs --script my-steps.mjs --device "iPhone 15" --out <scratchpad>/iphone-lab/<name>
 ```
 
-- Run it with `run_in_background: true` and tell Adir up front it takes about 6-25 minutes
-  (6-8 min when GitHub has an Apple-silicon Mac free, up to ~25 min on the Intel fallback).
-- Devices: any simulator name (`"iPhone 17 Pro Max"`, `"iPhone 15"`, `"iPhone 16e"`, `"iPhone SE"` =
-  SE 3rd gen, iPads too). A wrong name fails with the list of valid names.
-- Output: prints PASS/FAIL per check and the absolute path of every screenshot. `NAME.png` = Safari's
-  viewport (what the page renders), `NAME.device.png` = the whole iPhone screen with Safari's bars
-  (Apple-silicon runs only; on Intel `simctl` screenshots hang, so only `NAME.png`). A device shot may
-  show Safari's one-time "View Bookmarks, Share Menu..." tip bubble; it is Safari UI, not the site.
-  Look at the PNGs with the Read tool before reporting. `summary.json` has everything.
-- Exit code 0 = all checks passed.
+- Always run with `run_in_background: true`. Tell Adir up front: about 15-35 minutes (waiting for a free
+  GitHub Mac, ~3-8 min simulator boot, ~4 min Appium/WebDriverAgent start, then the steps).
+- `--device` any simulator name ("iPhone 17 Pro Max", "iPhone 16e", "iPhone SE" = 3rd gen, iPads). Each
+  device is its own parallel job. A wrong name fails and lists the valid names.
+- Prints PASS/FAIL lines and the absolute path of every screenshot; `summary.json` has everything. Look at
+  the PNGs with the Read tool before reporting. Exit code 0 = all checks passed.
+- `NAME.png` = Safari's viewport as rendered (via WebDriver). `NAME.device.png` (Apple-silicon runs only)
+  = the whole phone screen with Safari's bars; `simctl` screenshots often time out on these runners.
 
 ## Step scripts
 
-`export default async function (t, { url }) { ... }` — runs on the runner. API:
-`t.goto(url)`, `t.screenshot(name)`, `t.screenshotPage(name)`, `t.screenshotElement(sel, name)`,
-`t.tap(sel)` (touch tap, scrolls into view; falls back to a finger tap if covered), `t.touch(sel)`
-(finger tap at the element's current center — use for sticky/fixed bars), `t.tapText(text)`,
-`t.type(sel, text)`, `t.scrollTo(y|sel)`, `t.eval(fn, ...args)`, `t.info(sel)` (rect, visible,
-inViewport, focused, position, aria-invalid), `t.active()`, `t.viewport()`, `t.waitFor(sel)`,
-`t.waitUntil(fn)`, `t.exists/count/text`, `t.requests()` / `t.requestsMatching(/re/)` (XHR, fetch,
-beacon, submits after load + Resource Timing), `t.console()`, `t.resetCapture()`,
+`export default async function (t, { url }) { ... }` (ES module, runs on the runner). Main calls:
+`t.goto(url)`, `t.screenshot(name)`, `t.screenshotPage(name)`, `t.tap(sel)` (real tap, scrolls into view,
+waits until the page received the `click`), `t.touch(sel)` (same, without scrolling: sticky/fixed bars),
+`t.tapText('טקסט')`, `t.type(sel, text)`, `t.info(sel)` (rect, visible, inViewport, focused, aria-invalid),
+`t.active()`, `t.eval(fn, ...args)`, `t.waitFor(sel)`, `t.waitUntil(fn)`, `t.requestsMatching(/re/)`
+(XHR/fetch/beacon/submits + resource timing), `t.events()` (touch/click/submit/focusin with isTrusted),
+`t.previousPage()` (what a page recorded before it navigated away), `t.console()`, `t.resetCapture()`,
 `t.check(name, bool, details)`, `t.log(...)`.
-Examples: `device-lab/examples/gladiator-checkout.mjs` (cart, sticky bar focus, empty-form guard),
-`device-lab/examples/bait-basharon-project.mjs` (screenshots + horizontal-overflow check).
+Examples: `device-lab/examples/gladiator-checkout.mjs` (add to cart, sticky bar focus, empty-form guard),
+`bait-basharon-project.mjs` (screenshots + horizontal overflow), `calibrate-taps.mjs` (harness self-test).
 
 ## Rules
 
-- Never place an order, pay, submit a real form, or send a message. Add-to-cart is fine. Press a
-  submit button only with an empty form, and check it is empty in the script first.
-- The repo is public: runs, inputs and results are visible. Only public pages; nothing behind a login,
+- Never place an order, pay, submit a filled form, or send a message. Add-to-cart is fine. Press a
+  submit/pay button only with an empty form, after checking in the script that it is empty.
+- Public repo: runs, inputs and results are visible to anyone. Public pages only; nothing behind a login,
   no personal data, no secrets in scripts or URLs.
-- Ad/analytics pixels (Meta, Google, TikTok, Hotjar, Clarity...) are blocked by default so tests don't
-  pollute clients' ad data. Server-side events (e.g. Meta CAPI on add-to-cart) can still fire.
-  `--allow-trackers` only when the test is about tracking.
+- Meta/Google/TikTok/Hotjar/Clarity/LinkedIn/Bing pixels are blocked (/etc/hosts) so tests don't pollute
+  clients' ad data. Server-side events (e.g. Meta CAPI on add-to-cart) can still fire. `--allow-trackers`
+  only when the test is about tracking.
+- If a tap result looks odd, check the `events` in the details: a real tap shows
+  `pointerdown, touchstart, touchend, click`. No `click` = the harness, not the site.
 
-## Limits and known behaviour
+## Known limits
 
-- Apple-silicon runners (`macos-26`) are often out of capacity, Intel ones (`macos-26-intel`) are free
-  but 3-5x slower. `--runner auto` (default) dispatches on both and keeps the first run that finishes
-  without an infrastructure error, cancelling the other. Each device is its own parallel job.
-- Boot of a fresh iOS 26 simulator: ~3 min Apple silicon, 4-8 min Intel. Every WebDriver call is
-  slow on Intel (navigation ~20-30 s). Keep scripts short; per-device step limit is 15 min.
-- Results travel through a temporary branch `lab-results/<id>` (this sandbox cannot reach GitHub's
-  artifact storage); the CLI downloads it via `gh api .../git/blobs` and dispatches `lab-cleanup` to
-  delete it (the sandbox itself may not delete refs). Branches older than 2 h are also cleaned every 6 h.
-- Console/requests are captured from page load on; earlier requests appear only by URL (Resource Timing).
-- Script max ~45 KB (it travels as a workflow input).
-- If a run fails, the CLI saves and prints the job log. `newSession ... RWIApplication` timeouts are
-  retried 3x; if they persist, rerun.
+- GitHub's Apple-silicon macOS pool is often out of capacity (jobs wait, or GitHub cancels them after
+  ~15 min); Intel (`macos-26-intel`) is available but 3-5x slower. Default `--runner auto` dispatches on
+  both and keeps the first full success (else the run with the most device results).
+- `--engine safaridriver` (Apple's driver) renders and runs JS fine, but on these CI simulators its taps
+  never produce a `click` (measured Dec 2026), so it is only for screenshots/JS checks.
+- Native dialogs or JS alerts that block the page are dismissed (Cancel) and logged as "dialog dismissed".
+- Results come back through a temporary branch `lab-results/<id>--d<n>` (this sandbox cannot reach
+  GitHub's artifact storage); the CLI dispatches `lab-cleanup` to delete it; leftovers go within 6 h.
+- Script max ~45 KB; per-device step limit 15 min.
 
 ## Cost
 
-Free while the repo is public (GitHub-hosted standard runners are free for public repos). In a private
-repo: $0.062 per macOS minute, about $0.60-1.20 per run, from the account's included $12 (Free plan) a month.
+Free while `forte-lab` is public (GitHub-hosted standard runners are free for public repos). In a private
+repo it would bill $0.062 per macOS minute: roughly $1-2 per device per run.

@@ -21,10 +21,10 @@ on:
         type: string
         default: ""
       devices:
-        description: "Comma list, e.g. 'iPhone 15,iPhone SE'"
+        description: 'JSON array, one parallel job per device, e.g. ["iPhone 15","iPhone SE"]'
         required: false
         type: string
-        default: "iPhone 15"
+        default: '["iPhone 15"]'
       ios:
         description: "iOS runtime version prefix (empty = newest on the runner)"
         required: false
@@ -48,6 +48,11 @@ jobs:
   safari:
     runs-on: ${{ inputs.runner || 'macos-26' }}
     timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      max-parallel: 5
+      matrix:
+        device: ${{ fromJSON(inputs.devices) }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -88,7 +93,7 @@ jobs:
           OUT_DIR: ${{ github.workspace }}/out
           LAB_URL: ${{ inputs.url }}
           LAB_SCRIPT: ${{ runner.temp }}/lab/steps.mjs
-          LAB_DEVICES: ${{ inputs.devices }}
+          LAB_DEVICES: ${{ matrix.device }}
           LAB_IOS: ${{ inputs.ios }}
         run: node device-lab/runner/run.mjs
 
@@ -98,7 +103,7 @@ jobs:
       - name: Publish results branch
         if: always()
         env:
-          REQ: ${{ inputs.request_id }}
+          REQ: ${{ inputs.request_id }}--d${{ strategy.job-index }}
           TOKEN: ${{ github.token }}
         run: |
           [ -d out ] || exit 0
@@ -113,7 +118,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v5
         with:
-          name: iphone-${{ inputs.request_id }}
+          name: iphone-${{ inputs.request_id }}--d${{ strategy.job-index }}
           path: out/
           retention-days: 3
           if-no-files-found: warn

@@ -45,7 +45,7 @@ export class Driver {
   async status() { return this.req('GET', '/status', undefined, 10000); }
 
   async newSession(alwaysMatch) {
-    const v = await this.req('POST', '/session', { capabilities: { alwaysMatch } }, 300000);
+    const v = await this.req('POST', '/session', { capabilities: { alwaysMatch } }, 180000);
     this.sid = v.sessionId;
     return v.capabilities;
   }

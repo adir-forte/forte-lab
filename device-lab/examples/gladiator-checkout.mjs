@@ -19,19 +19,19 @@ export default async function (t) {
     await t.goto(prod);
     await t.screenshot('product');
     t.log('cart-like controls on product page', await cartish());
+    const cartLabel = () => t.eval(() => { const a = document.querySelector('a.hact--cart, a[href$="/cart/"]'); return a ? (a.getAttribute('aria-label') || a.innerText || '').replace(/\s+/g, ' ').trim() : null; });
+    const before = await cartLabel();
     const sel = await t.eval(() => {
       const c = ['button.single_add_to_cart_button', 'form.cart button[type=submit]', 'a.add_to_cart_button', 'button[name="add-to-cart"]'];
       for (const s of c) { const e = document.querySelector(s); if (e && e.getBoundingClientRect().width > 0) return s; }
       return null;
     });
-    if (!sel) continue;
-    const countBefore = await t.eval(() => { const e = document.querySelector('.cart-contents-count, .cart-count, .elementor-button-icon-qty, [data-counter]'); return e ? e.innerText.trim() : null; });
-    await t.tap(sel);
+    if (sel) await t.tap(sel); else await t.tapText('הוספה לעגלה', { selector: 'button,a,[role=button]' });
     added = await t.waitUntil(async () => {
-      const u = await t.url();
-      return /add-to-cart=|\/cart\/?/.test(u) || t.exists('.woocommerce-message, a.added_to_cart, .add_to_cart_button.added');
+      const label = await cartLabel();
+      return (label && label !== before && !/ריקה/.test(label)) || t.exists('.woocommerce-message, a.added_to_cart, .add_to_cart_button.added');
     }, { timeout: 20000 });
-    t.log('cart counter before/after', countBefore, await t.eval(() => { const e = document.querySelector('.cart-contents-count, .cart-count, .elementor-button-icon-qty, [data-counter]'); return e ? e.innerText.trim() : null; }));
+    t.log('cart label before/after', before, await cartLabel(), 'url', await t.url());
     if (added) break;
   }
   t.check('one product added to the cart', added);

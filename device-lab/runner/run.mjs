@@ -57,10 +57,17 @@ function pickDeviceType(inv, runtime, wanted) {
   throw new Error(`device "${wanted}" not available on iOS ${runtime.version}. Available: ${pool.filter((d) => /iPhone|iPad/.test(d.name)).map((d) => d.name).join(' | ')}`);
 }
 
+// Prefer a simulator the runner image already has for this model + runtime (it may already be
+// initialised); otherwise create one. Returns { udid, created }.
 function createSim(name, type, runtime) {
+  try {
+    const all = JSON.parse(sh('xcrun', ['simctl', 'list', '-j', 'devices'])).devices[runtime.identifier] || [];
+    const have = all.find((d) => d.isAvailable && d.deviceTypeIdentifier === type.identifier);
+    if (have) { log('using existing simulator', name, have.udid, have.state); return { udid: have.udid, created: false }; }
+  } catch (e) { log('simctl list failed (ignored)', e.message.split('\n')[0]); }
   const udid = sh('xcrun', ['simctl', 'create', `lab ${name}`, type.identifier, runtime.identifier]).trim();
   log('created', name, udid);
-  return udid;
+  return { udid, created: true };
 }
 
 // Boot (first boot of a fresh simulator can take 1-5 min) and warm up Mobile Safari once,
@@ -89,7 +96,7 @@ const simShotBroken = new Set();
 function simShot(udid, file) {
   if (simShotBroken.has(udid)) return false;
   try {
-    sh('xcrun', ['simctl', 'io', udid, 'screenshot', '--type=png', file], { timeout: 90000 });
+    sh('xcrun', ['simctl', 'io', udid, 'screenshot', '--type=png', file], { timeout: 30000 });
     return true;
   } catch (e) {
     simShotBroken.add(udid);
@@ -328,6 +335,15 @@ function makeApi(drv, ctx) {
 }
 
 // ---------- main ----------
+let driverProc = null;
+async function restartDriver() {
+  try { driverProc && driverProc.kill('SIGKILL'); } catch { /* ignore */ }
+  try { sh('pkill', ['-f', `safaridriver -p ${PORT}`]); } catch { /* none */ }
+  await sleep(1500);
+  driverProc = await startDriver();
+  log('safaridriver restarted');
+}
+
 async function startDriver() {
   const p = spawn('safaridriver', ['-p', String(PORT)], { stdio: ['ignore', 'pipe', 'pipe'] });
   p.stdout.on('data', (d) => fs.appendFileSync(path.join(OUT, 'safaridriver.log'), d));
@@ -355,8 +371,10 @@ async function runDevice(sim, runtime, steps, url) {
   let error = null;
   const drv = new Driver(`http://127.0.0.1:${PORT}`);
   try {
-    udid = createSim(type.name, type, runtime);
+    const made = createSim(type.name, type, runtime);
+    udid = made.udid;
     ctx.udid = udid;
+    ctx.created = made.created;
     await bootSim(udid);
     log('session on', type.name, `iOS ${runtime.version}`);
     let caps;
@@ -367,6 +385,8 @@ async function runDevice(sim, runtime, steps, url) {
       } catch (e) {
         log(`newSession attempt ${attempt} failed: ${e.message}`);
         if (attempt >= 3) throw e;
+        // safaridriver itself sometimes dies or hangs here: restart it before the next attempt
+        await restartDriver();
         await sleep(10000);
       }
     }
@@ -389,7 +409,7 @@ async function runDevice(sim, runtime, steps, url) {
     await drv.quit();
     if (udid) {
       try { sh('xcrun', ['simctl', 'shutdown', udid]); } catch { /* ignore */ }
-      try { sh('xcrun', ['simctl', 'delete', udid]); } catch { /* ignore */ }
+      if (ctx.created) { try { sh('xcrun', ['simctl', 'delete', udid]); } catch { /* ignore */ } }
     }
   }
   const failed = ctx.checks.filter((c) => !c.pass).length;
@@ -419,7 +439,7 @@ async function main() {
   const runtime = pickRuntime(inv, process.env.LAB_IOS || '');
   env.runtime = runtime.version;
   log('env', JSON.stringify(env));
-  const drvProc = await startDriver();
+  driverProc = await startDriver();
   const results = [];
   try {
     // one simulator at a time: two booted simulators starve a 4-core runner (simctl times out)
@@ -429,7 +449,7 @@ async function main() {
     });
     for (const sim of sims) results.push(await runDevice(sim, runtime, steps, url));
   } finally {
-    drvProc.kill();
+    try { driverProc.kill(); } catch { /* ignore */ }
   }
   const summary = { ok: results.every((r) => r.ok), url, env, results };
   fs.writeFileSync(path.join(OUT, 'summary.json'), JSON.stringify(summary, null, 2));

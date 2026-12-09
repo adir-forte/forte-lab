@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       branch:
-        description: "Branch to delete now (lab-results/...); others older than 2 h are deleted too"
+        description: "Branch name or prefix to delete now (lab-results/...); others older than 2 h are deleted too"
         required: false
         type: string
         default: ""
@@ -25,14 +25,16 @@ jobs:
       - env:
           GH_TOKEN: ${{ github.token }}
           ONE: ${{ inputs.branch }}
+        shell: bash
         run: |
+          case "$ONE" in ''|lab-results/*) ;; *) echo "refusing: $ONE"; exit 1;; esac
           now=$(date -u +%s)
           gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/heads/lab-results/" --jq '.[] | [.ref, .object.sha] | @tsv' |
           while IFS=$'\t' read -r ref sha; do
             name=${ref#refs/heads/}
             when=$(gh api "repos/$GITHUB_REPOSITORY/git/commits/$sha" --jq .committer.date)
             age=$(( now - $(date -u -d "$when" +%s) ))
-            if [ "$name" = "$ONE" ] || [ "$age" -gt 7200 ]; then
+            if { [ -n "$ONE" ] && [[ "$name" == "$ONE"* ]]; } || [ "$age" -gt 7200 ]; then
               gh api -X DELETE "repos/$GITHUB_REPOSITORY/git/refs/heads/$name" && echo "deleted $name (age ${age}s)"
             fi
           done

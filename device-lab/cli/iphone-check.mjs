@@ -31,7 +31,8 @@ if (opt.help || (!opt.url && !opt.script)) {
 const REPO = opt.repo || process.env.IPHONE_LAB_REPO || 'adir-forte/forte-lab';
 const REF = opt.ref || 'main';
 const WF = 'iphone-check.yml';
-const devices = (opt.device.length ? opt.device : ['iPhone 15']).join(',');
+const deviceList = opt.device.length ? opt.device : ['iPhone 15'];
+const devices = JSON.stringify(deviceList); // one parallel macOS job per device
 const reqId = `${new Date().toISOString().slice(0, 16).replace(/[-:T]/g, '')}-${crypto.randomBytes(3).toString('hex')}`;
 const outDir = path.resolve(opt.out || path.join(os.tmpdir(), 'iphone-lab', reqId));
 const timeoutMin = Number(opt.timeout || 30);
@@ -94,63 +95,61 @@ async function main() {
   say(`conclusion ${run.conclusion} (${Math.round((new Date(run.updated_at) - new Date(run.run_started_at)) / 1000)} s)`);
 
   fs.mkdirSync(outDir, { recursive: true });
-  // Results come from the temporary branch lab-results/<id> (git blobs via api.github.com);
-  // the artifact zip lives on a storage host this sandbox cannot reach, so it is only a fallback.
-  let got = false;
-  const branch = `lab-results/${id}`;
-  try {
-    const ref = gh([`repos/${REPO}/git/ref/heads/${branch}`]);
-    const commit = gh([`repos/${REPO}/git/commits/${ref.object.sha}`]);
-    const tree = gh([`repos/${REPO}/git/trees/${commit.tree.sha}?recursive=1`]);
-    for (const e of tree.tree.filter((x) => x.type === 'blob')) {
-      const blob = gh([`repos/${REPO}/git/blobs/${e.sha}`]);
-      const f = path.join(outDir, e.path);
-      fs.mkdirSync(path.dirname(f), { recursive: true });
-      fs.writeFileSync(f, Buffer.from(blob.content, blob.encoding === 'base64' ? 'base64' : 'utf8'));
-    }
-    got = true;
-    say(`downloaded ${tree.tree.length} files from ${branch}`);
-    if (!opt['keep-branch']) {
-      // this sandbox may not delete refs itself, so a small Ubuntu job (free) deletes the branch
-      try {
-        gh(['-X', 'POST', `repos/${REPO}/actions/workflows/lab-cleanup.yml/dispatches`, '--input', '-'], { input: JSON.stringify({ ref: REF, inputs: { branch } }), json: false });
-        say(`cleanup of ${branch} dispatched`);
-      } catch (e) { say(`could not dispatch cleanup: ${e.message.split('\n')[0]}`); }
-    }
-  } catch (e) {
-    say(`no results branch (${e.message.split('\n')[0]})`);
+  // Results come from temporary branches lab-results/<id>--d<n>, one per device job, read as git
+  // blobs via api.github.com (this sandbox cannot reach GitHub's artifact storage host).
+  const prefix = `lab-results/${id}--d`;
+  const merged = { ok: true, env: null, results: [], errors: [] };
+  let refs = [];
+  try { refs = gh([`repos/${REPO}/git/matching-refs/heads/${prefix}`]) || []; } catch (e) { say(`listing result branches failed: ${e.message.split('\n')[0]}`); }
+  for (const ref of refs) {
+    const n = ref.ref.split('--d').pop();
+    try {
+      const commit = gh([`repos/${REPO}/git/commits/${ref.object.sha}`]);
+      const tree = gh([`repos/${REPO}/git/trees/${commit.tree.sha}?recursive=1`]);
+      for (const e of tree.tree.filter((x) => x.type === 'blob')) {
+        const blob = gh([`repos/${REPO}/git/blobs/${e.sha}`]);
+        const buf = Buffer.from(blob.content, blob.encoding === 'base64' ? 'base64' : 'utf8');
+        if (e.path === 'summary.json') {
+          const part = JSON.parse(buf.toString('utf8'));
+          merged.env = merged.env || part.env || null;
+          merged.ok = merged.ok && !!part.ok;
+          if (part.error) merged.errors.push(part.error);
+          merged.results.push(...(part.results || []));
+          continue;
+        }
+        const name = e.path === 'safaridriver.log' ? `safaridriver-d${n}.log` : e.path;
+        const f = path.join(outDir, name);
+        fs.mkdirSync(path.dirname(f), { recursive: true });
+        fs.writeFileSync(f, buf);
+      }
+      say(`downloaded ${tree.tree.length} files from ${ref.ref.replace('refs/heads/', '')}`);
+    } catch (e) { say(`download of ${ref.ref} failed: ${e.message.split('\n')[0]}`); merged.ok = false; }
   }
-  if (!got) {
-    const arts = gh([`repos/${REPO}/actions/runs/${run.id}/artifacts`]).artifacts || [];
-    const a = arts.find((x) => x.name === `iphone-${id}`);
-    if (a) {
-      try {
-        const zip = path.join(outDir, 'results.zip');
-        fs.writeFileSync(zip, gh([`repos/${REPO}/actions/artifacts/${a.id}/zip`], { raw: true }));
-        execFileSync('unzip', ['-o', '-q', zip, '-d', outDir]);
-        fs.unlinkSync(zip);
-        got = true;
-      } catch (e) { say('artifact download blocked here; open the run page to see it:', run.html_url); }
-    }
+  const got = refs.length > 0;
+  if (got && !opt['keep-branch']) {
+    // this sandbox may not delete refs itself, so a small free Ubuntu job deletes them
+    try {
+      gh(['-X', 'POST', `repos/${REPO}/actions/workflows/lab-cleanup.yml/dispatches`, '--input', '-'], { input: JSON.stringify({ ref: REF, inputs: { branch: prefix } }), json: false });
+      say(`cleanup of ${prefix}* dispatched`);
+    } catch (e) { say(`could not dispatch cleanup: ${e.message.split('\n')[0]}`); }
   }
-  if (run.conclusion !== 'success' || !got) {
+  if (refs.length < deviceList.length) { merged.ok = false; merged.errors.push(`${deviceList.length - refs.length} device job(s) returned no results`); }
+  if (run.conclusion !== 'success' || !got || !merged.ok) {
     try {
       const jobs = gh([`repos/${REPO}/actions/runs/${run.id}/jobs`]).jobs || [];
       for (const j of jobs) {
         const logTxt = gh([`repos/${REPO}/actions/jobs/${j.id}/logs`], { json: false });
         fs.writeFileSync(path.join(outDir, `job-${j.id}.log`), logTxt);
         say(`job log saved: ${path.join(outDir, `job-${j.id}.log`)}`);
-        console.log(logTxt.split('\n').slice(-60).join('\n'));
+        if (!got) console.log(logTxt.split('\n').slice(-60).join('\n'));
       }
     } catch (e) { say('could not fetch logs:', e.message); }
   }
-
-  const sumFile = path.join(outDir, 'summary.json');
-  if (!fs.existsSync(sumFile)) { say('no summary.json'); process.exitCode = 1; return; }
-  const s = JSON.parse(fs.readFileSync(sumFile, 'utf8'));
+  fs.writeFileSync(path.join(outDir, 'summary.json'), JSON.stringify(merged, null, 2));
+  const s = merged;
   console.log('');
   if (s.env) console.log(`Environment: macOS ${s.env.macos}, ${s.env.xcode}, iOS Simulator runtime ${s.env.runtime}, ${s.env.safaridriver || ''}`);
-  if (s.error) console.log('RUN ERROR:', s.error);
+  for (const err of s.errors) console.log('RUN ERROR:', String(err).split('\n')[0]);
   for (const r of s.results || []) {
     console.log(`\n== ${r.device.name} (iOS ${r.device.ios}) ${r.ok ? 'OK' : 'FAILED'} in ${r.seconds}s`);
     if (r.error) console.log('  error:', r.error.split('\n')[0]);

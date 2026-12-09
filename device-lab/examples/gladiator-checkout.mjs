@@ -5,33 +5,34 @@ const SITE = 'https://gladiator-clean.co.il';
 const STICKY_TEXT = 'המשך למילוי הפרטים';
 
 export default async function (t) {
-  // 1. Home + add one product
+  // 1. Home -> a product page -> add one product
   await t.goto(`${SITE}/`);
   await t.screenshot('home');
+  const products = await t.eval(() => [...new Set([...document.querySelectorAll('a[href*="/products/"], a[href*="/product/"]')]
+    .map((a) => a.href).filter((h) => !/\/products?\/?$/.test(h)))]);
+  t.log('product links', products.slice(0, 8));
   let added = false;
-  const ajaxBtn = await t.eval(() => {
-    const b = [...document.querySelectorAll('a.ajax_add_to_cart[data-product_id], a.add_to_cart_button[data-product_id]')]
-      .find((e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0; });
-    if (!b) return null;
-    b.setAttribute('data-lab-atc', '1');
-    return { pid: b.getAttribute('data-product_id'), text: b.innerText.trim() };
-  });
-  if (ajaxBtn) {
-    t.log('add-to-cart button on home', ajaxBtn);
-    await t.tap('[data-lab-atc="1"]');
-    added = await t.waitUntil(() => t.eval(() => !!document.querySelector('a.added_to_cart, .add_to_cart_button.added')), { timeout: 15000 });
-  }
-  if (!added) {
-    const prod = await t.eval(() => { const a = [...document.querySelectorAll('a[href*="/product/"]')][0]; return a ? a.href : null; });
-    if (prod) {
-      await t.goto(prod);
-      await t.screenshot('product');
-      if (await t.exists('button.single_add_to_cart_button')) {
-        await t.tap('button.single_add_to_cart_button');
-        await t.waitUntil(async () => (await t.url()) !== prod || t.exists('.woocommerce-message'), { timeout: 20000 });
-        added = true;
-      }
-    }
+  const cartish = () => t.eval(() => [...document.querySelectorAll('button, a, input[type=submit]')]
+    .filter((e) => { const r = e.getBoundingClientRect(); const s = (e.innerText || e.value || '') + ' ' + e.className + ' ' + (e.getAttribute('name') || ''); return r.width > 0 && r.height > 0 && /סל|cart|קנ|הזמ/i.test(s); })
+    .slice(0, 12).map((e) => ({ tag: e.tagName.toLowerCase(), text: (e.innerText || e.value || '').trim().slice(0, 40), cls: String(e.className).slice(0, 90), name: e.getAttribute('name'), href: e.getAttribute('href') })));
+  for (const prod of products.slice(0, 2)) {
+    await t.goto(prod);
+    await t.screenshot('product');
+    t.log('cart-like controls on product page', await cartish());
+    const sel = await t.eval(() => {
+      const c = ['button.single_add_to_cart_button', 'form.cart button[type=submit]', 'a.add_to_cart_button', 'button[name="add-to-cart"]'];
+      for (const s of c) { const e = document.querySelector(s); if (e && e.getBoundingClientRect().width > 0) return s; }
+      return null;
+    });
+    if (!sel) continue;
+    const countBefore = await t.eval(() => { const e = document.querySelector('.cart-contents-count, .cart-count, .elementor-button-icon-qty, [data-counter]'); return e ? e.innerText.trim() : null; });
+    await t.tap(sel);
+    added = await t.waitUntil(async () => {
+      const u = await t.url();
+      return /add-to-cart=|\/cart\/?/.test(u) || t.exists('.woocommerce-message, a.added_to_cart, .add_to_cart_button.added');
+    }, { timeout: 20000 });
+    t.log('cart counter before/after', countBefore, await t.eval(() => { const e = document.querySelector('.cart-contents-count, .cart-count, .elementor-button-icon-qty, [data-counter]'); return e ? e.innerText.trim() : null; }));
+    if (added) break;
   }
   t.check('one product added to the cart', added);
   await t.screenshot('after-add-to-cart');

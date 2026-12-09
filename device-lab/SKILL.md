@@ -81,7 +81,7 @@ Examples: `device-lab/examples/gladiator-checkout.mjs` (add to cart, sticky bar 
 - Native dialogs or JS alerts that block the page are dismissed (Cancel) and logged as "dialog dismissed".
 - Results come back through a temporary branch `lab-results/<id>--d<n>` (this sandbox cannot reach
   GitHub's artifact storage); the CLI dispatches `lab-cleanup` to delete it; leftovers go within 6 h.
-- Script max ~45 KB; per-device step limit 15 min.
+- Script max ~45 KB; per-device step limit 25 min, job limit 60 min. On Intel, 3x devices (iPhone 15) are very slow under Appium; prefer "iPhone SE" or short scripts when only Intel is free.
 
 ## Cost
 

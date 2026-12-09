@@ -482,7 +482,7 @@ async function runDevice(sim, runtime, steps, url) {
     ctx.device.caps = caps;
     await drv.setTimeouts({ script: 30000, pageLoad: 120000, implicit: 0 });
     const t = makeApi(drv, ctx);
-    const limit = Number(process.env.LAB_STEP_TIMEOUT_MS || 15 * 60 * 1000);
+    const limit = Number(process.env.LAB_STEP_TIMEOUT_MS || 25 * 60 * 1000);
     await Promise.race([
       steps ? steps(t, { url }) : defaultSteps(t, url),
       sleep(limit).then(() => { throw new Error(`steps exceeded ${limit} ms`); }),

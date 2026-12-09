@@ -216,8 +216,13 @@ function makeApi(drv, ctx) {
 
     // Tap = WebDriver Element Click. On iOS safaridriver this is a real touch tap at the
     // element's center (WebKit's touch pipeline), after scrolling it into view.
-    async tap(sel) {
+    // Tap = WebDriver Element Click, which iOS safaridriver delivers as a real touch sequence
+    // (pointerdown/touchstart ... touchend/click), scrolling the element into view only if needed.
+    // The command returns after touchstart; touchend/click arrive later (seconds on Intel runners).
+    // So tap() waits until the page has actually received the click (or navigated) before returning.
+    async tap(sel, { settleMs = 15000 } = {}) {
       await ensure();
+      const mark = await drv.exec('return window.__lab ? window.__lab.events.length : 0');
       const id = await drv.find(sel);
       try {
         await drv.click(id);
@@ -225,18 +230,32 @@ function makeApi(drv, ctx) {
         if (!/intercept|not interactable|obscured/i.test(e.message)) throw e;
         logs.push(`tap(${sel}): ${e.message.split(':').slice(-1)[0].trim()} → finger tap at its center instead`);
         await t.scrollTo(sel);
-        await t.touch(sel);
+        await t.touchAt(...(await t.eval((s) => { const b = document.querySelector(s).getBoundingClientRect(); return [Math.round(b.x + b.width / 2), Math.round(b.y + b.height / 2)]; }, sel)));
       }
-      await sleep(400);
+      const end = Date.now() + settleMs;
+      let state = 'timeout';
+      while (Date.now() < end) {
+        try {
+          state = await drv.exec('if (!window.__lab) return "navigated"; return window.__lab.events.slice(arguments[0]).some(function (e) { return e.type === "click"; }) ? "clicked" : "waiting";', [mark]);
+        } catch { state = 'navigating'; }
+        if (state !== 'waiting') break;
+        await sleep(250);
+      }
+      if (state === 'waiting' || state === 'timeout') logs.push(`tap(${sel}): no click event reached the page within ${settleMs} ms`);
+      await sleep(300);
+      return state;
     },
 
-    // Tap at the center of an element with a W3C "touch" pointer, without scrolling.
-    // Use for sticky/fixed bars, to tap exactly what the user's finger would hit.
+    // Tap an element where it is now, without scrolling (sticky/fixed bars). Uses the same real tap
+    // as tap(); falls back to a W3C touch action only if the element is not in the viewport.
     async touch(sel) {
-      const r = await t.eval((s) => { const e = document.querySelector(s); if (!e) return null; const b = e.getBoundingClientRect(); return { x: Math.round(b.x + b.width / 2), y: Math.round(b.y + b.height / 2) }; }, sel);
+      const r = await t.eval((s) => { const e = document.querySelector(s); if (!e) return null; const b = e.getBoundingClientRect(); return { x: Math.round(b.x + b.width / 2), y: Math.round(b.y + b.height / 2), inView: b.bottom > 0 && b.top < innerHeight }; }, sel);
       if (!r) throw new Error(`touch: not found ${sel}`);
+      if (r.inView) return t.tap(sel);
       return t.touchAt(r.x, r.y);
     },
+    // Experimental: W3C pointer actions with pointerType "touch" at viewport coordinates. In the
+    // 2026-12 calibration this delivered no events on iOS 26.5 Simulator; prefer tap()/touch().
     async touchAt(x, y) {
       await drv.actions([{ type: 'pointer', id: 'finger1', parameters: { pointerType: 'touch' }, actions: [
         { type: 'pointerMove', duration: 0, origin: 'viewport', x, y },

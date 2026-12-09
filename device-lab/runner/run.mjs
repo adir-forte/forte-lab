@@ -93,13 +93,16 @@ async function bootSim(udid) {
 }
 
 const simShotBroken = new Set();
+// On Intel runners `simctl io screenshot` hangs and then stalls WebDriver screenshots too: off there.
+const INTEL = (() => { try { return sh('uname', ['-m']).trim() === 'x86_64'; } catch { return false; } })();
 function simShot(udid, file) {
-  if (simShotBroken.has(udid)) return false;
+  if (INTEL || simShotBroken.has(udid)) return false;
   try {
     sh('xcrun', ['simctl', 'io', udid, 'screenshot', '--type=png', file], { timeout: 30000 });
     return true;
   } catch (e) {
     simShotBroken.add(udid);
+    try { sh('pkill', ['-9', '-f', 'simctl io']); } catch { /* none */ }
     log('simctl screenshot failed; device-frame shots off for this device:', e.message.split('\n')[0]);
     return false;
   }
@@ -454,6 +457,9 @@ async function main() {
   const summary = { ok: results.every((r) => r.ok), url, env, results };
   fs.writeFileSync(path.join(OUT, 'summary.json'), JSON.stringify(summary, null, 2));
   log('summary ok =', summary.ok);
+  // a device that could not run at all (boot/session/timeout) fails the job, so the CLI's runner race
+  // waits for the other pool; failed checks alone do not.
+  if (results.some((r) => r.error)) process.exitCode = 3;
   for (const r of results) log(r.device.name, r.ok ? 'OK' : 'FAILED', `${r.checks.filter((c) => c.pass).length}/${r.checks.length} checks`, r.error ? r.error.split('\n')[0] : '');
 }
 

@@ -24,10 +24,16 @@ node device-lab/cli/iphone-check.mjs --script device-lab/examples/gladiator-chec
 ```
 
 Options: `--ios 26.5` (runtime prefix, default newest), `--out DIR`, `--runner auto|macos-26|macos-26-intel`
-(auto: Apple-silicon first, Intel after 180 s without a runner), `--queue-wait SEC`, `--timeout MIN`,
+(auto: dispatches on both pools at once and keeps whichever finishes first; the other is cancelled),
+`--timeout MIN` (default 45), `--keep-branch`,
 `--allow-trackers` (default: Meta/Google/TikTok/Hotjar/Clarity pixels are blocked in `/etc/hosts`
 so tests don't pollute clients' ad data; server-side events such as Meta CAPI can still fire),
 `--repo owner/name` (default `adir-forte/forte-lab`, or env `IPHONE_LAB_REPO`).
+
+Results reach the caller through a temporary branch `lab-results/<id>--d<n>` (the Claude sandbox
+cannot reach GitHub's artifact storage, but can read git blobs via api.github.com); the CLI then
+dispatches `lab-cleanup.yml` to delete it (the sandbox may not delete refs). The workflow also
+uploads a normal artifact (3 days) for people browsing the run page.
 
 Output: `<out>/summary.json` and two screenshots per `t.screenshot()`:
 `NAME.png` = the page as rendered in Safari's viewport (WebDriver), `NAME.device.png` = the whole
@@ -65,8 +71,9 @@ injected then); earlier resource loads still appear via Resource Timing (URL onl
 
 - This repo is public, so GitHub-hosted macOS runners cost nothing. In a private repo each run
   bills about $0.062/min (macOS standard runner), roughly $0.60-1.20 per run.
-- A run takes about 6-15 min: runner start, first boot of a fresh simulator (1-5 min, slower on
-  Intel), then the steps. Several devices boot in parallel.
+- A run takes about 8-25 min: waiting for a macOS runner (Apple-silicon capacity is often short),
+  first boot of a fresh iOS 26 simulator (about 3 min on Apple silicon, 5-8 min on Intel), then the
+  steps (each WebDriver call is slow on Intel). Each device runs as its own parallel job.
 - Public repo means the run, its inputs and the artifacts (kept 3 days) are visible to anyone.
   Test only public pages here; nothing behind a login, no personal data, no secrets.
 

@@ -12,11 +12,12 @@ export default async function (t) {
     .map((a) => a.href).filter((h) => !/\/products?\/?$/.test(h)))]);
   t.log('product links', products.slice(0, 8));
   let added = false;
+  // eslint-disable-next-line prefer-const
   const cartCount = async () => {
     await t.goto(`${SITE}/cart/`);
     return t.eval(() => document.querySelectorAll('.cart_item, .woocommerce-cart-form__cart-item, .wc-block-cart-items__row').length);
   };
-  for (const prod of products.slice(0, 2)) {
+  for (const prod of products.slice(0, 1)) {
     await t.goto(prod);
     await t.screenshot('product');
     // every control that says "add to cart", where it sits (fixed bar / inside a form), what it is
@@ -38,6 +39,7 @@ export default async function (t) {
       await t.sleep(600);
       if (c.fixed) await t.touch('[data-lab-go="1"]'); else await t.tap('[data-lab-go="1"]');
       await t.sleep(4000);
+      t.log(`after tapping candidate ${c.i}`, { url: await t.url(), cookies: await t.eval(() => document.cookie.split('; ').map((x) => x.split('=')[0])), requests: (await t.requests().catch(() => ({ hooked: [] }))).hooked.map((r) => `${r.via} ${r.method} ${r.url}${r.prevented !== undefined ? ` prevented=${r.prevented}` : ''}`), console: await t.console().catch(() => []) });
       await t.screenshot(`after-tap-candidate-${c.i}`);
       const n = await cartCount();
       t.log(`candidate ${c.i} (${c.tag}${c.fixed ? ', fixed bar' : ''}${c.inForm ? ', in form' : ''}) -> cart items: ${n}`);
@@ -45,7 +47,16 @@ export default async function (t) {
     }
     if (added) break;
   }
-  t.check('one product added to the cart', added);
+  t.check('tapping "הוספה לעגלה" on iPhone Safari puts the product in the cart', added);
+  if (!added && products.length) {
+    // Setup fallback so the checkout part can still be tested: WooCommerce's standard add-to-cart
+    // GET with the product form's own fields (no tap involved).
+    await t.goto(products[0]);
+    const q = await t.eval(() => { const f = document.querySelector('form.p-buy__form, form.cart'); return f ? new URLSearchParams(new FormData(f)).toString() : null; });
+    t.log('fallback add-to-cart query', q);
+    if (q) { await t.goto(`${products[0]}?${q}`); added = (await cartCount()) > 0; }
+    t.check('fallback: product added via WooCommerce add-to-cart URL', added);
+  }
   await t.screenshot('after-add-to-cart');
 
   // 2. Checkout

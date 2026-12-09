@@ -326,7 +326,13 @@ function makeApi(drv, ctx) {
       return [...hooked, ...timing].filter((r) => rx.test(r.url));
     },
     async console() { await ensure(); return t.eval(() => (window.__lab && window.__lab.console) || []); },
-    async resetCapture() { await ensure(); await t.eval(() => { if (window.__lab) { window.__lab.req.length = 0; window.__lab.console.length = 0; } performance.clearResourceTimings(); }); },
+    // Input events the page received since load: touchstart/touchend/pointerdown/click/submit/focusin/invalid,
+    // with isTrusted and target. Use it to prove a tap really reached the element.
+    async events() { await ensure(); return t.eval(() => (window.__lab && window.__lab.events) || []); },
+    // What the PREVIOUS page recorded just before it navigated away (events + requests), e.g. after a
+    // tap that submitted a form and reloaded the page. Read it right after the new page loads.
+    async previousPage() { await ensure(); return t.eval(() => (window.__lab && window.__lab.prevPage) || null); },
+    async resetCapture() { await ensure(); await t.eval(() => { if (window.__lab) { window.__lab.req.length = 0; window.__lab.console.length = 0; window.__lab.events.length = 0; } performance.clearResourceTimings(); }); },
 
     check(name, pass, details) {
       checks.push({ name, pass: !!pass, details: details === undefined ? null : details });

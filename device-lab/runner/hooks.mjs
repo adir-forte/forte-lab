@@ -2,7 +2,11 @@
 // console output into window.__lab. Idempotent. Runs as the body of an execute/sync script.
 export const HOOK_JS = `
 if (window.__lab) return true;
-var lab = window.__lab = { req: [], console: [], since: Date.now() };
+var lab = window.__lab = { req: [], console: [], events: [], since: Date.now() };
+function desc(e) { try { return e && e.tagName ? (e.tagName.toLowerCase() + (e.id ? '#' + e.id : '') + (e.className && typeof e.className === 'string' ? '.' + e.className.trim().split(/\s+/).slice(0, 2).join('.') : '')) : String(e); } catch (x) { return '?'; } }
+['touchstart', 'touchend', 'pointerdown', 'click', 'submit', 'focusin', 'invalid'].forEach(function (k) { document.addEventListener(k, function (ev) { if (lab.events.length < 300) lab.events.push({ type: k, trusted: ev.isTrusted, target: desc(ev.target), t: Date.now() - lab.since }); }, true); });
+try { var pv = sessionStorage.getItem('__lab_prev'); if (pv) { lab.prevPage = JSON.parse(pv); sessionStorage.removeItem('__lab_prev'); } } catch (e) {}
+window.addEventListener('pagehide', function () { try { sessionStorage.setItem('__lab_prev', JSON.stringify({ url: location.href, events: lab.events, req: lab.req })); } catch (e) {} });
 function rec(kind, method, url, extra) {
   try { lab.req.push(Object.assign({ via: kind, method: (method || 'GET').toUpperCase(), url: String(new URL(url, location.href)), t: Date.now() - lab.since }, extra || {})); } catch (e) {}
 }

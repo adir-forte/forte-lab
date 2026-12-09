@@ -39,7 +39,7 @@ export default async function (t) {
       await t.sleep(600);
       if (c.fixed) await t.touch('[data-lab-go="1"]'); else await t.tap('[data-lab-go="1"]');
       await t.sleep(4000);
-      t.log(`after tapping candidate ${c.i}`, { url: await t.url(), cookies: await t.eval(() => document.cookie.split('; ').map((x) => x.split('=')[0])), requests: (await t.requests().catch(() => ({ hooked: [] }))).hooked.map((r) => `${r.via} ${r.method} ${r.url}${r.prevented !== undefined ? ` prevented=${r.prevented}` : ''}`), console: await t.console().catch(() => []) });
+      t.log(`after tapping candidate ${c.i}`, { url: await t.url(), previousPage: await t.previousPage(), events: (await t.events()).map((e) => `${e.type}${e.trusted ? '' : '(untrusted)'}@${e.target}`), cookies: await t.eval(() => document.cookie.split('; ').map((x) => x.split('=')[0])), requests: (await t.requests().catch(() => ({ hooked: [] }))).hooked.map((r) => `${r.via} ${r.method} ${r.url}${r.prevented !== undefined ? ` prevented=${r.prevented}` : ''}`), console: await t.console().catch(() => []) });
       await t.screenshot(`after-tap-candidate-${c.i}`);
       const n = await cartCount();
       t.log(`candidate ${c.i} (${c.tag}${c.fixed ? ', fixed bar' : ''}${c.inForm ? ', in form' : ''}) -> cart items: ${n}`);
@@ -94,7 +94,7 @@ export default async function (t) {
     await t.sleep(1500);
     const active = await t.active();
     const field = await t.info('#billing_first_name');
-    t.check('tap on sticky bar focuses #billing_first_name', active && active.id === 'billing_first_name', { active });
+    t.check('tap on sticky bar focuses #billing_first_name', active && active.id === 'billing_first_name', { active, events: (await t.events()).map((e) => `${e.type}${e.trusted ? '' : '(untrusted)'}@${e.target}`) });
     t.check('#billing_first_name is on screen after the tap', field && field.inViewport, field && field.rect);
     const sent = await t.requestsMatching(/wc-ajax=checkout/);
     t.check('sticky bar sent no checkout request', sent.length === 0, sent);
@@ -121,6 +121,8 @@ export default async function (t) {
     ariaInvalid: [...document.querySelectorAll('[aria-invalid="true"]')].map((e) => e.id || e.name).slice(0, 20),
     notices: [...document.querySelectorAll('.woocommerce-error li, .woocommerce-NoticeGroup li, [role=alert]')].map((e) => e.innerText.trim()).filter(Boolean).slice(0, 10),
   }));
+  invalid.events = (await t.events()).map((e) => `${e.type}${e.trusted ? '' : '(untrusted)'}@${e.target}`);
+  invalid.anyErrorLooking = await t.eval(() => [...document.querySelectorAll('[class*="error"],[class*="invalid"],[class*="missing"],[aria-invalid]')].filter((e) => e.getBoundingClientRect().height > 0).map((e) => `${e.tagName.toLowerCase()}.${String(e.className).slice(0, 60)}`).slice(0, 15));
   t.check('empty required fields are marked as errors', invalid.invalidRows.length + invalid.ariaInvalid.length > 0, invalid);
   const url = await t.url();
   t.check('still on /checkout/ (no order, no payment page)', /\/checkout\/?(\?|#|$)/.test(url) && !/order-received|order-pay/.test(url), url);

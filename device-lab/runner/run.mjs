@@ -17,7 +17,7 @@ import { HOOK_JS } from './hooks.mjs';
 
 const OUT = path.resolve(process.env.OUT_DIR || 'out');
 fs.mkdirSync(OUT, { recursive: true });
-const PORT = 4723 + Math.floor(Math.random() * 200);
+let PORT = 4723 + Math.floor(Math.random() * 200);
 const execFileP = promisify(execFile);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const slug = (s) => String(s).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
@@ -138,6 +138,7 @@ function makeApi(drv, ctx) {
 
   const t = {
     device: ctx.device,
+    _driver: drv, // raw W3C client (wd.mjs) for experiments
     sleep,
     wait: sleep,
     log: (...a) => { const s = a.map((x) => (typeof x === 'string' ? x : JSON.stringify(x))).join(' '); logs.push(s); log('  ·', s); },
@@ -366,8 +367,8 @@ function makeApi(drv, ctx) {
 let driverProc = null;
 async function restartDriver() {
   try { driverProc && driverProc.kill('SIGKILL'); } catch { /* ignore */ }
-  try { sh('pkill', ['-9', '-f', `safaridriver -p ${PORT}`]); } catch { /* none */ }
-  await sleep(3000);
+  await sleep(2000);
+  PORT += 1;
   driverProc = await startDriver();
   log('safaridriver restarted');
 }
@@ -413,8 +414,10 @@ async function runDevice(sim, runtime, steps, url) {
       } catch (e) {
         log(`newSession attempt ${attempt} failed: ${e.message}`);
         if (attempt >= 3) throw e;
-        // safaridriver itself sometimes dies or hangs here: restart it before the next attempt
-        await restartDriver();
+        // retry as is while safaridriver answers; restart it (on a new port) only if it died
+        let alive = true;
+        try { await drv.status(); } catch { alive = false; }
+        if (!alive) { await restartDriver(); drv.base = `http://127.0.0.1:${PORT}`; }
         await sleep(10000);
       }
     }

@@ -81,7 +81,12 @@ async function main() {
       if (seen[r.id] !== r.run.status) { say(`${r.runner}: ${r.run.status}`); seen[r.id] = r.run.status; }
       if (r.run.status === 'completed') {
         r.done = true;
-        if (r.run.conclusion === 'success' || runs.every((x) => !x.run || x.done)) { winner = r; break; }
+        if (r.run.conclusion === 'success') { winner = r; break; }
+        if (runs.every((x) => !x.run || x.done)) {
+          // nothing succeeded: prefer a run that actually ran over one GitHub cancelled for lack of a runner
+          winner = runs.find((x) => x.run && x.run.conclusion !== 'cancelled') || r;
+          break;
+        }
       }
     }
   }

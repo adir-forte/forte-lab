@@ -1,0 +1,116 @@
+#!/usr/bin/env node
+// iphone-check: run a page (and optional step script) in real Mobile Safari on an iOS Simulator,
+// on a GitHub-hosted macOS runner, from any Claude session that can call `gh api`.
+//
+//   node iphone-check.mjs --url https://example.com [--script steps.mjs] [--device "iPhone 15"]
+//        [--device "iPhone SE"] [--ios 26] [--out DIR] [--repo owner/name] [--ref main] [--timeout 30]
+//
+// Prints a summary and the absolute paths of every screenshot. Exit code 0 = all checks passed.
+
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import os from 'node:os';
+import crypto from 'node:crypto';
+
+const args = process.argv.slice(2);
+const opt = { device: [] };
+for (let i = 0; i < args.length; i += 1) {
+  const a = args[i];
+  if (!a.startsWith('--')) continue;
+  const k = a.slice(2);
+  const v = args[i + 1] && !args[i + 1].startsWith('--') ? args[(i += 1)] : 'true';
+  if (k === 'device') opt.device.push(v); else opt[k] = v;
+}
+if (opt.help || (!opt.url && !opt.script)) {
+  console.log(fs.readFileSync(new URL(import.meta.url)).toString().split('\n').slice(1, 9).join('\n').replace(/^\/\/ ?/gm, ''));
+  process.exit(opt.help ? 0 : 2);
+}
+
+const REPO = opt.repo || process.env.IPHONE_LAB_REPO || 'adir-forte/forte-lab';
+const REF = opt.ref || 'main';
+const WF = 'iphone-check.yml';
+const devices = (opt.device.length ? opt.device : ['iPhone 15']).join(',');
+const reqId = `${new Date().toISOString().slice(0, 16).replace(/[-:T]/g, '')}-${crypto.randomBytes(3).toString('hex')}`;
+const outDir = path.resolve(opt.out || path.join(os.tmpdir(), 'iphone-lab', reqId));
+const timeoutMin = Number(opt.timeout || 30);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const say = (...a) => console.log(`[iphone-check ${new Date().toISOString().slice(11, 19)}]`, ...a);
+
+function gh(apiArgs, { json = true, input, raw = false } = {}) {
+  const out = execFileSync('gh', ['api', ...apiArgs], { input, maxBuffer: 512 * 1024 * 1024, encoding: raw ? 'buffer' : 'utf8' });
+  return raw ? out : json ? (out.length ? JSON.parse(out) : null) : out;
+}
+
+async function main() {
+  let scriptB64 = '';
+  if (opt.script) {
+    const src = fs.readFileSync(opt.script);
+    if (src.length > 45000) throw new Error('step script too big for a dispatch input (max ~45 KB)');
+    scriptB64 = src.toString('base64');
+  }
+  const body = JSON.stringify({ ref: REF, inputs: { request_id: reqId, url: opt.url || '', script_b64: scriptB64, devices, ios: opt.ios || '' } });
+  gh(['-X', 'POST', `repos/${REPO}/actions/workflows/${WF}/dispatches`, '--input', '-'], { input: body, json: false });
+  say(`dispatched ${reqId} on ${REPO} (${devices})`);
+
+  // find the run by its run-name
+  let run = null;
+  for (let i = 0; i < 40 && !run; i += 1) {
+    await sleep(i ? 5000 : 3000);
+    const r = gh([`repos/${REPO}/actions/workflows/${WF}/runs?event=workflow_dispatch&per_page=30`]);
+    run = (r.workflow_runs || []).find((x) => (x.display_title || x.name || '').includes(reqId));
+  }
+  if (!run) throw new Error('run not found after dispatch');
+  say(`run ${run.html_url}`);
+
+  const end = Date.now() + timeoutMin * 60000;
+  let last = '';
+  while (run.status !== 'completed') {
+    if (Date.now() > end) throw new Error(`timed out after ${timeoutMin} min; run still ${run.status}: ${run.html_url}`);
+    await sleep(15000);
+    run = gh([`repos/${REPO}/actions/runs/${run.id}`]);
+    if (run.status !== last) { say(`status ${run.status}`); last = run.status; }
+  }
+  say(`conclusion ${run.conclusion} (${Math.round((new Date(run.updated_at) - new Date(run.run_started_at)) / 1000)} s)`);
+
+  fs.mkdirSync(outDir, { recursive: true });
+  const arts = gh([`repos/${REPO}/actions/runs/${run.id}/artifacts`]).artifacts || [];
+  const art = arts.find((a) => a.name === `iphone-${reqId}`);
+  if (art) {
+    const zip = path.join(outDir, 'results.zip');
+    fs.writeFileSync(zip, gh([`repos/${REPO}/actions/artifacts/${art.id}/zip`], { raw: true }));
+    execFileSync('unzip', ['-o', '-q', zip, '-d', outDir]);
+    fs.unlinkSync(zip);
+  } else {
+    say('no artifact uploaded');
+  }
+  if (run.conclusion !== 'success' || !art) {
+    try {
+      const jobs = gh([`repos/${REPO}/actions/runs/${run.id}/jobs`]).jobs || [];
+      for (const j of jobs) {
+        const logTxt = gh([`repos/${REPO}/actions/jobs/${j.id}/logs`], { json: false });
+        fs.writeFileSync(path.join(outDir, `job-${j.id}.log`), logTxt);
+        say(`job log saved: ${path.join(outDir, `job-${j.id}.log`)}`);
+        console.log(logTxt.split('\n').slice(-60).join('\n'));
+      }
+    } catch (e) { say('could not fetch logs:', e.message); }
+  }
+
+  const sumFile = path.join(outDir, 'summary.json');
+  if (!fs.existsSync(sumFile)) { say('no summary.json'); process.exitCode = 1; return; }
+  const s = JSON.parse(fs.readFileSync(sumFile, 'utf8'));
+  console.log('');
+  if (s.env) console.log(`Environment: macOS ${s.env.macos}, ${s.env.xcode}, iOS Simulator runtime ${s.env.runtime}, ${s.env.safaridriver || ''}`);
+  if (s.error) console.log('RUN ERROR:', s.error);
+  for (const r of s.results || []) {
+    console.log(`\n== ${r.device.name} (iOS ${r.device.ios}) ${r.ok ? 'OK' : 'FAILED'} in ${r.seconds}s`);
+    if (r.error) console.log('  error:', r.error.split('\n')[0]);
+    for (const c of r.checks) console.log(`  ${c.pass ? 'PASS' : 'FAIL'}  ${c.name}${c.details !== null ? `  ${JSON.stringify(c.details).slice(0, 400)}` : ''}`);
+    for (const l of r.logs) console.log(`  log: ${l.slice(0, 400)}`);
+    for (const f of r.screenshots) console.log(`  shot: ${path.join(outDir, f)}`);
+  }
+  console.log(`\nResults folder: ${outDir}\nRun: ${run.html_url}`);
+  process.exitCode = s.ok ? 0 : 1;
+}
+
+main().catch((e) => { console.error('iphone-check failed:', e.message); process.exitCode = 2; });

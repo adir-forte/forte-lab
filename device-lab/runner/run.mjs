@@ -1,0 +1,407 @@
+// iPhone lab runner: runs on a GitHub-hosted macOS runner.
+// Boots one iOS Simulator per requested device, drives the REAL Mobile Safari of that
+// simulator through Apple's safaridriver (W3C WebDriver), runs the step script, and
+// writes screenshots + result JSON to OUT_DIR.
+//
+// Env: OUT_DIR, LAB_URL (optional), LAB_SCRIPT (path to steps .mjs, optional),
+//      LAB_DEVICES ("iPhone 15,iPhone SE"), LAB_IOS (runtime version prefix, optional),
+//      LAB_STEP_TIMEOUT_MS (optional, per whole device run, default 8 min)
+
+import { execFileSync, spawn } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { Driver } from './wd.mjs';
+import { HOOK_JS } from './hooks.mjs';
+
+const OUT = path.resolve(process.env.OUT_DIR || 'out');
+fs.mkdirSync(OUT, { recursive: true });
+const PORT = 4723 + Math.floor(Math.random() * 200);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const slug = (s) => String(s).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+
+function sh(cmd, args, opts = {}) {
+  return execFileSync(cmd, args, { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, ...opts });
+}
+function log(...a) { console.log(`[lab ${new Date().toISOString().slice(11, 19)}]`, ...a); }
+
+// ---------- simulator selection ----------
+function simInventory() {
+  const j = JSON.parse(sh('xcrun', ['simctl', 'list', '-j', 'devicetypes', 'runtimes']));
+  const runtimes = j.runtimes.filter((r) => r.isAvailable && /iOS/.test(r.name));
+  return { devicetypes: j.devicetypes, runtimes };
+}
+
+function pickRuntime(inv, prefix) {
+  const ok = inv.runtimes
+    .filter((r) => !prefix || r.version.startsWith(prefix))
+    .sort((a, b) => a.version.localeCompare(b.version, undefined, { numeric: true }));
+  if (!ok.length) throw new Error(`no iOS runtime${prefix ? ` matching ${prefix}` : ''}; have: ${inv.runtimes.map((r) => r.version).join(', ')}`);
+  return ok[ok.length - 1];
+}
+
+function pickDeviceType(inv, runtime, wanted) {
+  const supported = new Set((runtime.supportedDeviceTypes || []).map((d) => d.identifier));
+  const pool = inv.devicetypes.filter((d) => !supported.size || supported.has(d.identifier));
+  const w = wanted.trim().toLowerCase();
+  const exact = pool.find((d) => d.name.toLowerCase() === w);
+  if (exact) return exact;
+  const starts = pool.filter((d) => d.name.toLowerCase().startsWith(w));
+  if (starts.length) return starts[starts.length - 1];
+  const has = pool.filter((d) => d.name.toLowerCase().includes(w));
+  if (has.length) return has[has.length - 1];
+  throw new Error(`device "${wanted}" not available on iOS ${runtime.version}. Available: ${pool.filter((d) => /iPhone|iPad/.test(d.name)).map((d) => d.name).join(' | ')}`);
+}
+
+function bootSim(name, type, runtime) {
+  const udid = sh('xcrun', ['simctl', 'create', `lab ${name}`, type.identifier, runtime.identifier]).trim();
+  log('created', name, udid);
+  sh('xcrun', ['simctl', 'boot', udid]);
+  sh('xcrun', ['simctl', 'bootstatus', udid, '-b'], { timeout: 600000 });
+  try {
+    sh('xcrun', ['simctl', 'status_bar', udid, 'override', '--time', '9:41', '--batteryState', 'charged', '--batteryLevel', '100', '--cellularBars', '4', '--wifiBars', '3']);
+  } catch (e) { log('status_bar override failed (ignored)'); }
+  return udid;
+}
+
+function simShot(udid, file) {
+  try {
+    sh('xcrun', ['simctl', 'io', udid, 'screenshot', '--type=png', file], { timeout: 60000 });
+    return true;
+  } catch (e) {
+    log('simctl screenshot failed', e.message.split('\n')[0]);
+    return false;
+  }
+}
+
+// ---------- the test API given to step scripts ----------
+function makeApi(drv, ctx) {
+  const shots = ctx.shots;
+  const checks = ctx.checks;
+  const logs = ctx.logs;
+  let n = 0;
+
+  const inject = async () => {
+    try { await drv.exec(HOOK_JS); } catch (e) { logs.push(`hook inject failed: ${e.message}`); }
+  };
+  const ensure = async () => {
+    try {
+      const has = await drv.exec('return !!window.__lab');
+      if (!has) await inject();
+    } catch { /* page navigating */ }
+  };
+  const waitReady = async (timeout = 30000) => {
+    const end = Date.now() + timeout;
+    while (Date.now() < end) {
+      try {
+        const rs = await drv.exec('return document.readyState');
+        if (rs === 'complete') return true;
+      } catch { /* navigating */ }
+      await sleep(300);
+    }
+    return false;
+  };
+
+  const t = {
+    device: ctx.device,
+    sleep,
+    wait: sleep,
+    log: (...a) => { const s = a.map((x) => (typeof x === 'string' ? x : JSON.stringify(x))).join(' '); logs.push(s); log('  ·', s); },
+
+    async goto(url, { waitMs = 1500 } = {}) {
+      await drv.navigate(url);
+      await waitReady();
+      await sleep(waitMs);
+      await inject();
+      return drv.getUrl();
+    },
+    url: () => drv.getUrl(),
+    title: () => drv.title(),
+
+    // Run JS in the page. fn may be a function (stringified) or a string body (use `return`).
+    async eval(fn, ...args) {
+      await ensure();
+      const body = typeof fn === 'function' ? `return (${fn.toString()}).apply(null, arguments)` : fn;
+      return drv.exec(body, args);
+    },
+
+    async exists(sel) { return t.eval((s) => !!document.querySelector(s), sel); },
+    async count(sel) { return t.eval((s) => document.querySelectorAll(s).length, sel); },
+    async text(sel) { return t.eval((s) => { const e = document.querySelector(s); return e ? e.innerText.trim() : null; }, sel); },
+
+    // Geometry, visibility, focus, classes, computed style of one element.
+    async info(sel) {
+      return t.eval((s) => {
+        const e = typeof s === 'string' ? document.querySelector(s) : s;
+        if (!e) return null;
+        const r = e.getBoundingClientRect();
+        const cs = getComputedStyle(e);
+        return {
+          tag: e.tagName.toLowerCase(), id: e.id || null, name: e.getAttribute('name'), classes: e.className && e.className.baseVal === undefined ? String(e.className) : null,
+          text: (e.innerText || e.value || '').trim().slice(0, 200),
+          rect: { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height) },
+          inViewport: r.bottom > 0 && r.top < innerHeight && r.right > 0 && r.left < innerWidth,
+          visible: cs.display !== 'none' && cs.visibility !== 'hidden' && r.width > 0 && r.height > 0,
+          position: cs.position, zIndex: cs.zIndex,
+          focused: document.activeElement === e,
+          ariaInvalid: e.getAttribute('aria-invalid'),
+        };
+      }, sel);
+    },
+
+    async active() {
+      return t.eval(() => { const e = document.activeElement; return e ? { tag: e.tagName.toLowerCase(), id: e.id || null, name: e.getAttribute('name') } : null; });
+    },
+
+    viewport: () => t.eval(() => ({ w: innerWidth, h: innerHeight, dpr: devicePixelRatio, scrollY: Math.round(scrollY), docH: document.documentElement.scrollHeight, ua: navigator.userAgent })),
+
+    async waitFor(sel, { timeout = 15000, visible = false } = {}) {
+      const end = Date.now() + timeout;
+      while (Date.now() < end) {
+        const ok = await t.eval((s, v) => {
+          const e = document.querySelector(s);
+          if (!e) return false;
+          if (!v) return true;
+          const r = e.getBoundingClientRect();
+          return r.width > 0 && r.height > 0 && getComputedStyle(e).visibility !== 'hidden';
+        }, sel, visible).catch(() => false);
+        if (ok) return true;
+        await sleep(300);
+      }
+      throw new Error(`waitFor timeout: ${sel}`);
+    },
+
+    async waitUntil(fn, { timeout = 15000, interval = 300 } = {}) {
+      const end = Date.now() + timeout;
+      while (Date.now() < end) {
+        try { if (await fn()) return true; } catch { /* retry */ }
+        await sleep(interval);
+      }
+      return false;
+    },
+
+    // Tap = WebDriver Element Click. On iOS safaridriver this is a real touch tap at the
+    // element's center (WebKit's touch pipeline), after scrolling it into view.
+    async tap(sel) {
+      await ensure();
+      const id = await drv.find(sel);
+      await drv.click(id);
+      await sleep(400);
+    },
+
+    // Tap at the center of an element with a W3C "touch" pointer, without scrolling.
+    // Use for sticky/fixed bars, to tap exactly what the user's finger would hit.
+    async touch(sel) {
+      const r = await t.eval((s) => { const e = document.querySelector(s); if (!e) return null; const b = e.getBoundingClientRect(); return { x: Math.round(b.x + b.width / 2), y: Math.round(b.y + b.height / 2) }; }, sel);
+      if (!r) throw new Error(`touch: not found ${sel}`);
+      return t.touchAt(r.x, r.y);
+    },
+    async touchAt(x, y) {
+      await drv.actions([{ type: 'pointer', id: 'finger1', parameters: { pointerType: 'touch' }, actions: [
+        { type: 'pointerMove', duration: 0, origin: 'viewport', x, y },
+        { type: 'pointerDown', button: 0 }, { type: 'pause', duration: 60 }, { type: 'pointerUp', button: 0 },
+      ] }]);
+      try { await drv.releaseActions(); } catch { /* ignore */ }
+      await sleep(400);
+    },
+
+    // Tap the first visible element (matching css, default clickable things) whose text includes `text`.
+    async tapText(text, { selector = 'a,button,input[type=submit],[role=button],label,span,div' } = {}) {
+      const mark = await t.eval((txt, s) => {
+        const els = [...document.querySelectorAll(s)].filter((e) => {
+          const r = e.getBoundingClientRect();
+          return r.width > 0 && r.height > 0 && ((e.innerText || e.value || '').replace(/\s+/g, ' ').includes(txt));
+        });
+        // innermost match
+        const e = els.sort((a, b) => (a.innerText || '').length - (b.innerText || '').length)[0];
+        if (!e) return null;
+        e.setAttribute('data-lab-tap', '1');
+        return true;
+      }, text, selector);
+      if (!mark) throw new Error(`tapText: no element with text "${text}"`);
+      await t.tap('[data-lab-tap="1"]');
+      await t.eval(() => document.querySelectorAll('[data-lab-tap]').forEach((e) => e.removeAttribute('data-lab-tap'))).catch(() => {});
+    },
+
+    async type(sel, text, { clear = true } = {}) {
+      const id = await drv.find(sel);
+      if (clear) { try { await drv.clear(id); } catch { /* ignore */ } }
+      await drv.sendKeys(id, text);
+    },
+
+    async scrollTo(yOrSel) {
+      if (typeof yOrSel === 'number') await t.eval((y) => window.scrollTo(0, y), yOrSel);
+      else await t.eval((s) => { const e = document.querySelector(s); if (e) e.scrollIntoView({ block: 'center' }); }, yOrSel);
+      await sleep(500);
+    },
+    async scrollBy(dy) { await t.eval((d) => window.scrollBy(0, d), dy); await sleep(500); },
+
+    // Two screenshots: <name>.png = what the page renders in the Safari viewport (WebDriver),
+    // <name>.device.png = the whole simulator screen incl. Safari's address bar and status bar.
+    async screenshot(name) {
+      n += 1;
+      const base = `${ctx.prefix}-${String(n).padStart(2, '0')}-${slug(name)}`;
+      const vp = path.join(OUT, `${base}.png`);
+      try {
+        const b64 = await drv.screenshot();
+        fs.writeFileSync(vp, Buffer.from(b64, 'base64'));
+        shots.push(path.basename(vp));
+      } catch (e) { logs.push(`webdriver screenshot failed: ${e.message}`); }
+      const dev = path.join(OUT, `${base}.device.png`);
+      if (simShot(ctx.udid, dev)) shots.push(path.basename(dev));
+      return base;
+    },
+    async screenshotElement(sel, name) {
+      n += 1;
+      const f = path.join(OUT, `${ctx.prefix}-${String(n).padStart(2, '0')}-${slug(name)}.el.png`);
+      const id = await drv.find(sel);
+      fs.writeFileSync(f, Buffer.from(await drv.elementScreenshot(id), 'base64'));
+      shots.push(path.basename(f));
+    },
+    // Scroll through the page and capture each screen (no stitching).
+    async screenshotPage(name, { max = 8 } = {}) {
+      const vp = await t.viewport();
+      const step = Math.max(200, vp.h - 80);
+      for (let i = 0, y = 0; i < max && y < vp.docH; i += 1, y += step) {
+        await t.scrollTo(y);
+        await t.screenshot(`${name}-${i + 1}`);
+      }
+      await t.scrollTo(0);
+    },
+
+    // Network seen by the page: XHR/fetch/beacon/form submits hooked after load (with method),
+    // plus every resource the browser fetched since navigation (Resource Timing).
+    async requests() {
+      await ensure();
+      return t.eval(() => {
+        const hooked = (window.__lab && window.__lab.req) || [];
+        const timing = performance.getEntriesByType('resource').map((r) => ({ url: r.name, type: r.initiatorType, via: 'timing' }));
+        return { hooked, timing };
+      });
+    },
+    async requestsMatching(re) {
+      const { hooked, timing } = await t.requests();
+      const rx = re instanceof RegExp ? re : new RegExp(re);
+      return [...hooked, ...timing].filter((r) => rx.test(r.url));
+    },
+    async console() { await ensure(); return t.eval(() => (window.__lab && window.__lab.console) || []); },
+    async resetCapture() { await ensure(); await t.eval(() => { if (window.__lab) { window.__lab.req.length = 0; window.__lab.console.length = 0; } performance.clearResourceTimings(); }); },
+
+    check(name, pass, details) {
+      checks.push({ name, pass: !!pass, details: details === undefined ? null : details });
+      log(`  ${pass ? 'PASS' : 'FAIL'} ${name}`, details === undefined ? '' : JSON.stringify(details).slice(0, 300));
+      return !!pass;
+    },
+  };
+  return t;
+}
+
+// ---------- main ----------
+async function startDriver() {
+  const p = spawn('safaridriver', ['-p', String(PORT)], { stdio: ['ignore', 'pipe', 'pipe'] });
+  p.stdout.on('data', (d) => fs.appendFileSync(path.join(OUT, 'safaridriver.log'), d));
+  p.stderr.on('data', (d) => fs.appendFileSync(path.join(OUT, 'safaridriver.log'), d));
+  const drv = new Driver(`http://127.0.0.1:${PORT}`);
+  for (let i = 0; i < 50; i += 1) {
+    try { await drv.status(); return p; } catch { await sleep(200); }
+  }
+  throw new Error('safaridriver did not start');
+}
+
+async function defaultSteps(t, url) {
+  await t.goto(url);
+  t.log('viewport', await t.viewport());
+  await t.screenshot('top');
+  await t.screenshotPage('page', { max: 4 });
+}
+
+async function runDevice(wanted, inv, runtime, steps, url) {
+  const type = pickDeviceType(inv, runtime, wanted);
+  const prefix = slug(type.name);
+  const ctx = { device: { requested: wanted, name: type.name, ios: runtime.version }, prefix, shots: [], checks: [], logs: [] };
+  const started = Date.now();
+  let udid = null;
+  let error = null;
+  const drv = new Driver(`http://127.0.0.1:${PORT}`);
+  try {
+    udid = bootSim(type.name, type, runtime);
+    ctx.udid = udid;
+    log('session on', type.name, `iOS ${runtime.version}`);
+    let caps;
+    for (let attempt = 1; ; attempt += 1) {
+      try {
+        caps = await drv.newSession({ platformName: 'iOS', browserName: 'Safari', 'safari:useSimulator': true, 'safari:deviceUDID': udid });
+        break;
+      } catch (e) {
+        log(`newSession attempt ${attempt} failed: ${e.message}`);
+        if (attempt >= 3) throw e;
+        await sleep(10000);
+      }
+    }
+    ctx.device.caps = caps;
+    await drv.setTimeouts({ script: 30000, pageLoad: 120000, implicit: 0 });
+    const t = makeApi(drv, ctx);
+    const limit = Number(process.env.LAB_STEP_TIMEOUT_MS || 8 * 60 * 1000);
+    await Promise.race([
+      steps ? steps(t, { url }) : defaultSteps(t, url),
+      sleep(limit).then(() => { throw new Error(`steps exceeded ${limit} ms`); }),
+    ]);
+  } catch (e) {
+    error = e.stack || e.message;
+    log('ERROR', e.message);
+    if (udid) {
+      const f = path.join(OUT, `${prefix}-zz-error.device.png`);
+      if (simShot(udid, f)) ctx.shots.push(path.basename(f));
+    }
+  } finally {
+    await drv.quit();
+    if (udid) {
+      try { sh('xcrun', ['simctl', 'shutdown', udid]); } catch { /* ignore */ }
+      try { sh('xcrun', ['simctl', 'delete', udid]); } catch { /* ignore */ }
+    }
+  }
+  const failed = ctx.checks.filter((c) => !c.pass).length;
+  return {
+    device: ctx.device, ok: !error && failed === 0, error, seconds: Math.round((Date.now() - started) / 1000),
+    checks: ctx.checks, screenshots: ctx.shots, logs: ctx.logs,
+  };
+}
+
+async function main() {
+  const url = process.env.LAB_URL || '';
+  const devices = (process.env.LAB_DEVICES || 'iPhone 15').split(',').map((s) => s.trim()).filter(Boolean);
+  let steps = null;
+  if (process.env.LAB_SCRIPT && fs.existsSync(process.env.LAB_SCRIPT) && fs.statSync(process.env.LAB_SCRIPT).size > 0) {
+    steps = (await import(pathToFileURL(path.resolve(process.env.LAB_SCRIPT)).href)).default;
+    if (typeof steps !== 'function') throw new Error('step script must `export default async function (t, { url }) {...}`');
+  } else if (!url) {
+    throw new Error('need LAB_URL or LAB_SCRIPT');
+  }
+  const env = {
+    macos: sh('sw_vers', ['-productVersion']).trim(),
+    xcode: sh('xcodebuild', ['-version']).trim().split('\n').join(' '),
+    safaridriver: (() => { try { return sh('safaridriver', ['--version']).trim(); } catch { return null; } })(),
+  };
+  const inv = simInventory();
+  env.runtimes = inv.runtimes.map((r) => r.version);
+  const runtime = pickRuntime(inv, process.env.LAB_IOS || '');
+  env.runtime = runtime.version;
+  log('env', JSON.stringify(env));
+  const drvProc = await startDriver();
+  const results = [];
+  try {
+    for (const d of devices) results.push(await runDevice(d, inv, runtime, steps, url));
+  } finally {
+    drvProc.kill();
+  }
+  const summary = { ok: results.every((r) => r.ok), url, env, results };
+  fs.writeFileSync(path.join(OUT, 'summary.json'), JSON.stringify(summary, null, 2));
+  log('summary ok =', summary.ok);
+  for (const r of results) log(r.device.name, r.ok ? 'OK' : 'FAILED', `${r.checks.filter((c) => c.pass).length}/${r.checks.length} checks`, r.error ? r.error.split('\n')[0] : '');
+}
+
+main().catch((e) => {
+  console.error(e);
+  fs.writeFileSync(path.join(OUT, 'summary.json'), JSON.stringify({ ok: false, error: e.stack || e.message }, null, 2));
+  process.exitCode = 1;
+});

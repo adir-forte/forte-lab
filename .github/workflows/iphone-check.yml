@@ -1,0 +1,79 @@
+name: iphone-check
+run-name: "iphone-check ${{ inputs.request_id }}"
+
+# Real Mobile Safari (iOS Simulator) on a GitHub-hosted macOS runner.
+# Triggered only by workflow_dispatch (needs write access to this repo). No secrets are used.
+on:
+  workflow_dispatch:
+    inputs:
+      request_id:
+        description: "Unique id chosen by the caller (used to find this run)"
+        required: true
+        type: string
+      url:
+        description: "URL to open (used by the default screenshot steps, and passed to scripts)"
+        required: false
+        type: string
+        default: ""
+      script_b64:
+        description: "Base64 of an ES module: export default async function (t, { url }) {...}"
+        required: false
+        type: string
+        default: ""
+      devices:
+        description: "Comma list, e.g. 'iPhone 15,iPhone SE'"
+        required: false
+        type: string
+        default: "iPhone 15"
+      ios:
+        description: "iOS runtime version prefix (empty = newest on the runner)"
+        required: false
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  safari:
+    runs-on: macos-26
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          sparse-checkout: device-lab
+          persist-credentials: false
+
+      - name: Enable safaridriver
+        run: |
+          sudo safaridriver --enable
+          safaridriver --version || true
+          xcrun simctl list runtimes
+
+      - name: Write step script
+        env:
+          SCRIPT_B64: ${{ inputs.script_b64 }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/lab"
+          if [ -n "$SCRIPT_B64" ]; then
+            printf '%s' "$SCRIPT_B64" | base64 -d > "$RUNNER_TEMP/lab/steps.mjs"
+            echo "script bytes: $(wc -c < "$RUNNER_TEMP/lab/steps.mjs")"
+          fi
+
+      - name: Run on iPhone Safari
+        env:
+          OUT_DIR: ${{ github.workspace }}/out
+          LAB_URL: ${{ inputs.url }}
+          LAB_SCRIPT: ${{ runner.temp }}/lab/steps.mjs
+          LAB_DEVICES: ${{ inputs.devices }}
+          LAB_IOS: ${{ inputs.ios }}
+        run: node device-lab/runner/run.mjs
+
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          name: iphone-${{ inputs.request_id }}
+          path: out/
+          retention-days: 3
+          if-no-files-found: warn

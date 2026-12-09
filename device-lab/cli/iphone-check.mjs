@@ -44,6 +44,25 @@ function gh(apiArgs, { json = true, input, raw = false } = {}) {
   return raw ? out : json ? (out.length ? JSON.parse(out) : null) : out;
 }
 
+// How many devices of a run returned results, and did every device actually run (no lab error)?
+function resultScore(rid) {
+  let n = 0;
+  let clean = true;
+  try {
+    const refs = gh([`repos/${REPO}/git/matching-refs/heads/lab-results/${rid}--d`]) || [];
+    for (const ref of refs) {
+      const commit = gh([`repos/${REPO}/git/commits/${ref.object.sha}`]);
+      const tree = gh([`repos/${REPO}/git/trees/${commit.tree.sha}`]);
+      const sum = (tree.tree || []).find((e) => e.path === 'summary.json');
+      if (!sum) { clean = false; continue; }
+      const part = JSON.parse(Buffer.from(gh([`repos/${REPO}/git/blobs/${sum.sha}`]).content, 'base64').toString('utf8'));
+      n += 1;
+      if (part.error || (part.results || []).some((x) => x.error)) clean = false;
+    }
+  } catch { clean = false; }
+  return { n, full: clean && n === deviceList.length };
+}
+
 async function main() {
   let scriptB64 = '';
   if (opt.script) {
@@ -53,8 +72,10 @@ async function main() {
   }
   // --runner auto (default): GitHub's Apple-silicon macOS pool is often out of capacity and the
   // Intel pool is slow, so race both (free in a public repo) and keep whichever finishes first.
-  const wantRunner = opt.runner || 'auto';
+  const wantRunner = opt.runner || 'macos-26-intel';
   const plan = wantRunner === 'auto' ? ['macos-26', 'macos-26-intel'] : [wantRunner];
+  // default is ONE run on Intel: always available, no duplicate runs. 'auto' races both pools (faster when
+  // Apple silicon is free, but GitHub may mark the starved arm run failed and email the repo owner).
   const runs = [];
   for (let k = 0; k < plan.length; k += 1) {
     const rid = plan.length > 1 ? `${reqId}-${k ? 'i' : 'a'}` : reqId;
@@ -81,17 +102,11 @@ async function main() {
       if (seen[r.id] !== r.run.status) { say(`${r.runner}: ${r.run.status}`); seen[r.id] = r.run.status; }
       if (r.run.status === 'completed') {
         r.done = true;
-        if (r.run.conclusion === 'success') { winner = r; break; }
+        r.score = resultScore(r.id);
+        // the workflow is green whenever the lab ran, so judge by what came back, not by the conclusion
+        if (r.score.full) { winner = r; break; }
         if (runs.every((x) => !x.run || x.done)) {
-          // nothing succeeded: prefer a run that actually ran over one GitHub cancelled for lack of a runner
-          // nothing fully succeeded: keep the run that returned results for the most devices
-          let best = -1;
-          for (const x of runs.filter((y) => y.run)) {
-            let n = 0;
-            try { n = (gh([`repos/${REPO}/git/matching-refs/heads/lab-results/${x.id}--d`]) || []).length; } catch { /* none */ }
-            if (n > best) { best = n; winner = x; }
-          }
-          winner = winner || r;
+          for (const x of runs.filter((y) => y.run)) if (!winner || (x.score && x.score.n > winner.score.n)) winner = x;
           break;
         }
       }

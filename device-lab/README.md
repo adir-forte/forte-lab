@@ -29,7 +29,8 @@ node device-lab/cli/iphone-check.mjs --script device-lab/examples/gladiator-chec
 ```
 
 Options: `--ios 26.5` (runtime prefix, default newest), `--out DIR`, `--runner auto|macos-26|macos-26-intel`
-(auto: dispatches on both pools at once and keeps whichever finishes first; the other is cancelled),
+(default `macos-26-intel`: one run, always available; `auto` races Apple silicon and Intel and keeps the first
+complete result, but GitHub may mark a starved Apple-silicon run as failed, which emails the repo owner),
 `--timeout MIN` (default 45), `--keep-branch`,
 `--allow-trackers` (default: Meta/Google/TikTok/Hotjar/Clarity pixels are blocked in `/etc/hosts`
 so tests don't pollute clients' ad data; server-side events such as Meta CAPI can still fire),

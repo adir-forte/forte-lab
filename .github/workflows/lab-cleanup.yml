@@ -35,6 +35,6 @@ jobs:
             when=$(gh api "repos/$GITHUB_REPOSITORY/git/commits/$sha" --jq .committer.date)
             age=$(( now - $(date -u -d "$when" +%s) ))
             if { [ -n "$ONE" ] && [[ "$name" == "$ONE"* ]]; } || [ "$age" -gt 7200 ]; then
-              gh api -X DELETE "repos/$GITHUB_REPOSITORY/git/refs/heads/$name" && echo "deleted $name (age ${age}s)"
+              gh api -X DELETE "repos/$GITHUB_REPOSITORY/git/refs/heads/$name" && echo "deleted $name (age ${age}s)" || echo "could not delete $name"
             fi
           done

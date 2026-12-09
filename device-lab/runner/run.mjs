@@ -546,13 +546,11 @@ async function main() {
   const summary = { ok: results.every((r) => r.ok), url, env, results };
   fs.writeFileSync(path.join(OUT, 'summary.json'), JSON.stringify(summary, null, 2));
   log('summary ok =', summary.ok);
-  // a device that could not run at all (boot/session/timeout) fails the job, so the CLI's runner race
-  // waits for the other pool; failed checks alone do not.
-  if (results.some((r) => r.error)) process.exitCode = 3;
+  // Findings, including a device that could not run, are data in summary.json; the process exits 0.
   for (const r of results) log(r.device.name, r.ok ? 'OK' : 'FAILED', `${r.checks.filter((c) => c.pass).length}/${r.checks.length} checks`, r.error ? r.error.split('\n')[0] : '');
 }
 
-main().then(() => process.exit(process.exitCode || 0)).catch((e) => {
+main().then(() => process.exit(0)).catch((e) => {
   console.error(e);
   fs.writeFileSync(path.join(OUT, 'summary.json'), JSON.stringify({ ok: false, error: e.stack || e.message }, null, 2));
   process.exit(1);

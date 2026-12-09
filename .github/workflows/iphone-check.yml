@@ -104,7 +104,11 @@ jobs:
             echo "script bytes: $(wc -c < "$RUNNER_TEMP/lab/steps.mjs")"
           fi
 
+      # The test's findings (failed checks, a page that would not load, a device that would not boot)
+      # are data in out/summary.json, never a red run: a red run emails the repo owner.
       - name: Run on iPhone Safari
+        id: lab
+        continue-on-error: true
         env:
           OUT_DIR: ${{ github.workspace }}/out
           LAB_URL: ${{ inputs.url }}
@@ -114,6 +118,24 @@ jobs:
           LAB_ENGINE: ${{ inputs.engine }}
           LAB_WDA_DIR: ${{ runner.temp }}/wda
         run: node device-lab/runner/run.mjs
+
+      - name: Verdict (job summary)
+        if: always()
+        run: |
+          if [ -f out/summary.json ]; then
+            node -e '
+              const s = require("./out/summary.json");
+              const lines = ["### iPhone Safari check", "", "ok: " + s.ok];
+              for (const r of s.results || []) {
+                lines.push("", "**" + r.device.name + " (iOS " + r.device.ios + ")** " + (r.ok ? "OK" : "FAILED") + (r.error ? " - " + r.error.split("\n")[0] : ""));
+                for (const c of r.checks || []) lines.push("- " + (c.pass ? "PASS" : "FAIL") + " " + c.name);
+              }
+              if (s.error) lines.push("", "run error: " + String(s.error).split("\n")[0]);
+              require("fs").appendFileSync(process.env.GITHUB_STEP_SUMMARY, lines.join("\n") + "\n");
+            '
+          else
+            echo "no summary.json: the lab itself broke" >> "$GITHUB_STEP_SUMMARY"
+          fi
 
       # The caller's sandbox cannot reach the artifact storage host, but it can read git blobs
       # through api.github.com. So results also go to a temporary orphan branch, which the CLI
@@ -140,3 +162,8 @@ jobs:
           path: out/
           retention-days: 3
           if-no-files-found: warn
+
+      # Only an infrastructure break turns the run red: the runner produced no summary at all.
+      - name: Fail only if the lab produced nothing
+        if: always()
+        run: test -f out/summary.json

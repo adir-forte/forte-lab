@@ -70,8 +70,12 @@ Examples: `device-lab/examples/gladiator-checkout.mjs` (add to cart, sticky bar 
 ## Known limits
 
 - GitHub's Apple-silicon macOS pool is often out of capacity (jobs wait, or GitHub cancels them after
-  ~15 min); Intel (`macos-26-intel`) is available but 3-5x slower. Default `--runner auto` dispatches on
-  both and keeps the first full success (else the run with the most device results).
+  ~15 min); Intel (`macos-26-intel`) is available but 3-5x slower. Default is one Intel run.
+  `--runner auto` races both pools (faster when Apple silicon is free) but a starved Apple-silicon run
+  can end "failed" and email Adir, so don't use it routinely.
+- The workflow is green whenever the lab ran: failed checks, a page that won't load or a device that
+  won't boot are results in `summary.json` and the run's job summary, not a failed run (a failed run
+  emails Adir). Only "no summary at all" turns a run red. Iterate one run at a time.
 - `--engine safaridriver` (Apple's driver) renders and runs JS fine, but on these CI simulators its taps
   never produce a `click` (measured Dec 2026), so it is only for screenshots/JS checks.
 - Native dialogs or JS alerts that block the page are dismissed (Cancel) and logged as "dialog dismissed".

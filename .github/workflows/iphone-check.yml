@@ -86,10 +86,9 @@ jobs:
       - name: Install Appium + XCUITest driver + prebuilt WebDriverAgent
         if: ${{ inputs.engine != 'safaridriver' }}
         run: |
-          npm install -g appium@3 > /dev/null 2>&1 || npm install -g appium
+          npm install -g appium > /dev/null 2>&1
           appium --version
           appium driver install xcuitest
-          mkdir -p "$RUNNER_TEMP/wda"
           appium driver run xcuitest download-wda -- --outdir="$RUNNER_TEMP/wda" --kind=sim --platform=ios \
             || appium driver run xcuitest download-wda-sim --outdir="$RUNNER_TEMP/wda" \
             || echo "no prebuilt WDA; Appium will build it (slower)"

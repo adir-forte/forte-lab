@@ -108,6 +108,30 @@ function simShot(udid, file) {
   }
 }
 
+// Safari shows one-time tip bubbles ("View Bookmarks, Share Menu...") on a fresh simulator. They
+// swallow the first tap and cover the page. With Appium we can close them from the native UI.
+async function dismissSafariTips(drv, logs) {
+  if (ENGINE !== 'appium') return;
+  let web = null;
+  try {
+    const ctxs = await drv.contexts();
+    web = ctxs.find((c) => c !== 'NATIVE_APP') || null;
+    await drv.setContext('NATIVE_APP');
+    for (const q of ["type == 'XCUIElementTypeButton' AND (name == 'Close' OR label == 'Close' OR name == 'close')", "type == 'XCUIElementTypeButton' AND label CONTAINS[c] 'dismiss'"]) {
+      try {
+        const id = await drv.findNative('-ios predicate string', q);
+        await drv.click(id);
+        logs.push(`closed a Safari tip bubble (${q.split(' AND ')[1] || q})`);
+        await sleep(800);
+      } catch { /* none */ }
+    }
+  } catch (e) {
+    logs.push(`Safari tip check skipped: ${e.message.split('\n')[0]}`);
+  } finally {
+    if (web) { try { await drv.setContext(web); } catch (e) { logs.push(`could not return to web context: ${e.message}`); } }
+  }
+}
+
 // ---------- the test API given to step scripts ----------
 function makeApi(drv, ctx) {
   const shots = ctx.shots;
@@ -147,6 +171,7 @@ function makeApi(drv, ctx) {
       await drv.navigate(url);
       await waitReady();
       await sleep(waitMs);
+      if (!ctx.tipsDone) { ctx.tipsDone = true; await dismissSafariTips(drv, logs); }
       await inject();
       return drv.getUrl();
     },

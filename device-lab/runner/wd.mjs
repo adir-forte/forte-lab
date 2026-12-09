@@ -1,3 +1,5 @@
+import http from 'node:http';
+
 // Minimal W3C WebDriver client for safaridriver (no dependencies).
 // Only the endpoints the lab needs. Every call throws WdError with the driver's message.
 
@@ -18,26 +20,30 @@ export class Driver {
     this.sid = null;
   }
 
-  async req(method, path, body, timeoutMs = 120000) {
-    const url = this.base + path;
-    const ctl = new AbortController();
-    const timer = setTimeout(() => ctl.abort(), timeoutMs);
-    let res;
-    try {
-      res = await fetch(url, {
-        method,
-        headers: { 'content-type': 'application/json; charset=utf-8' },
-        body: body === undefined ? undefined : JSON.stringify(body),
-        signal: ctl.signal,
+  // node:http instead of fetch: fetch (undici) aborts any response slower than 300 s, and creating
+  // an Appium session can legitimately take longer than that.
+  req(method, path, body, timeoutMs = 120000) {
+    const u = new URL(this.base + path);
+    const payload = body === undefined ? null : Buffer.from(JSON.stringify(body));
+    return new Promise((resolve, reject) => {
+      const r = http.request({ hostname: u.hostname, port: u.port, path: u.pathname + u.search, method, agent: false,
+        headers: { 'content-type': 'application/json; charset=utf-8', ...(payload ? { 'content-length': payload.length } : {}) } }, (res) => {
+        const chunks = [];
+        res.on('data', (c) => chunks.push(c));
+        res.on('end', () => {
+          clearTimeout(timer);
+          const text = Buffer.concat(chunks).toString('utf8');
+          let data = null;
+          try { data = text ? JSON.parse(text) : null; } catch { data = { value: { error: 'bad json', message: text.slice(0, 300) } }; }
+          if (res.statusCode >= 400) reject(new WdError(res.statusCode, data, `${method} ${path}`));
+          else resolve(data ? data.value : null);
+        });
       });
-    } finally {
-      clearTimeout(timer);
-    }
-    const text = await res.text();
-    let data = null;
-    try { data = text ? JSON.parse(text) : null; } catch { data = { value: { error: 'bad json', message: text.slice(0, 300) } }; }
-    if (!res.ok) throw new WdError(res.status, data, `${method} ${path}`);
-    return data ? data.value : null;
+      const timer = setTimeout(() => { r.destroy(new Error(`${method} ${path}: timed out after ${timeoutMs} ms`)); }, timeoutMs);
+      r.on('error', (e) => { clearTimeout(timer); reject(e); });
+      if (payload) r.write(payload);
+      r.end();
+    });
   }
 
   s(path) { return `/session/${this.sid}${path}`; }
@@ -76,6 +82,9 @@ export class Driver {
   clear(id) { return this.req('POST', this.s(`/element/${id}/clear`), {}); }
   sendKeys(id, text) { return this.req('POST', this.s(`/element/${id}/value`), { text }); }
   elementScreenshot(id) { return this.req('GET', this.s(`/element/${id}/screenshot`), undefined, 180000); }
+  contexts() { return this.req('GET', this.s('/contexts')); }
+  setContext(name) { return this.req('POST', this.s('/context'), { name }); }
+  async findNative(using, value) { const v = await this.req('POST', this.s('/element'), { using, value }); return v[ELEMENT]; }
   actions(actions) { return this.req('POST', this.s('/actions'), { actions }); }
   releaseActions() { return this.req('DELETE', this.s('/actions')); }
   elementRef(id) { return { [ELEMENT]: id }; }

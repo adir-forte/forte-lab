@@ -4,7 +4,7 @@
 //
 //   node iphone-check.mjs --url https://example.com [--script steps.mjs] [--device "iPhone 15"]
 //        [--device "iPhone SE"] [--ios 26] [--out DIR] [--repo owner/name] [--ref main] [--timeout 45]
-//        [--runner auto|macos-26|macos-26-intel] [--allow-trackers] [--keep-branch]
+//        [--runner auto|macos-26|macos-26-intel|macos-15-intel] [--engine appium|safaridriver] [--allow-trackers] [--keep-branch]
 //
 // Prints a summary and the absolute paths of every screenshot. Exit code 0 = all checks passed.
 
@@ -58,7 +58,7 @@ async function main() {
   const runs = [];
   for (let k = 0; k < plan.length; k += 1) {
     const rid = plan.length > 1 ? `${reqId}-${k ? 'i' : 'a'}` : reqId;
-    const body = JSON.stringify({ ref: REF, inputs: { request_id: rid, url: opt.url || '', script_b64: scriptB64, devices, ios: opt.ios || '', runner: plan[k], allow_trackers: opt['allow-trackers'] === 'true' ? 'true' : 'false' } });
+    const body = JSON.stringify({ ref: REF, inputs: { request_id: rid, url: opt.url || '', script_b64: scriptB64, devices, ios: opt.ios || '', runner: plan[k], engine: opt.engine || 'appium', allow_trackers: opt['allow-trackers'] === 'true' ? 'true' : 'false' } });
     gh(['-X', 'POST', `repos/${REPO}/actions/workflows/${WF}/dispatches`, '--input', '-'], { input: body, json: false });
     say(`dispatched ${rid} runner=${plan[k]} devices=${devices}`);
     runs.push({ id: rid, runner: plan[k], run: null });
@@ -123,7 +123,7 @@ async function main() {
           merged.results.push(...(part.results || []));
           continue;
         }
-        const name = e.path === 'safaridriver.log' ? `safaridriver-d${n}.log` : e.path;
+        const name = /^[^/]+\.log$/.test(e.path) ? e.path.replace(/\.log$/, `-d${n}.log`) : e.path;
         const f = path.join(outDir, name);
         fs.mkdirSync(path.dirname(f), { recursive: true });
         fs.writeFileSync(f, buf);

@@ -373,12 +373,41 @@ async function restartDriver() {
   log('safaridriver restarted');
 }
 
+const ENGINE = (process.env.LAB_ENGINE || 'appium').toLowerCase() === 'safaridriver' ? 'safaridriver' : 'appium';
+function findWda() {
+  const dir = process.env.LAB_WDA_DIR;
+  if (!dir || !fs.existsSync(dir)) return null;
+  const walk = (d, depth) => {
+    for (const f of fs.readdirSync(d)) {
+      const p = path.join(d, f);
+      if (f === 'WebDriverAgentRunner-Runner.app') return p;
+      if (depth < 3 && fs.statSync(p).isDirectory() && !f.endsWith('.app')) { const r = walk(p, depth + 1); if (r) return r; }
+    }
+    return null;
+  };
+  return walk(dir, 0);
+}
+function sessionCaps(udid, runtime) {
+  if (ENGINE === 'safaridriver') return { platformName: 'iOS', browserName: 'Safari', 'safari:useSimulator': true, 'safari:deviceUDID': udid };
+  const wda = findWda();
+  return {
+    platformName: 'iOS', browserName: 'Safari',
+    'appium:automationName': 'XCUITest', 'appium:udid': udid, 'appium:platformVersion': runtime.version.split('.').slice(0, 2).join('.'),
+    'appium:nativeWebTap': true, 'appium:newCommandTimeout': 900, 'appium:safariInitialUrl': 'about:blank',
+    'appium:wdaLaunchTimeout': 600000, 'appium:wdaConnectionTimeout': 600000, 'appium:simulatorStartupTimeout': 600000,
+    ...(wda ? { 'appium:usePreinstalledWDA': true, 'appium:prebuiltWDAPath': wda } : {}),
+  };
+}
+
 async function startDriver() {
-  const p = spawn('safaridriver', ['-p', String(PORT)], { stdio: ['ignore', 'pipe', 'pipe'] });
-  p.stdout.on('data', (d) => fs.appendFileSync(path.join(OUT, 'safaridriver.log'), d));
-  p.stderr.on('data', (d) => fs.appendFileSync(path.join(OUT, 'safaridriver.log'), d));
+  const logFile = path.join(OUT, `${ENGINE}.log`);
+  const p = ENGINE === 'safaridriver'
+    ? spawn('safaridriver', ['-p', String(PORT)], { stdio: ['ignore', 'pipe', 'pipe'] })
+    : spawn('appium', ['--port', String(PORT), '--log-level', 'info', '--log-no-colors'], { stdio: ['ignore', 'pipe', 'pipe'] });
+  p.stdout.on('data', (d) => fs.appendFileSync(logFile, d));
+  p.stderr.on('data', (d) => fs.appendFileSync(logFile, d));
   const drv = new Driver(`http://127.0.0.1:${PORT}`);
-  for (let i = 0; i < 120; i += 1) {
+  for (let i = 0; i < 240; i += 1) {
     try { await drv.status(); return p; } catch { await sleep(500); }
   }
   throw new Error('safaridriver did not start');
@@ -409,7 +438,7 @@ async function runDevice(sim, runtime, steps, url) {
     let caps;
     for (let attempt = 1; ; attempt += 1) {
       try {
-        caps = await drv.newSession({ platformName: 'iOS', browserName: 'Safari', 'safari:useSimulator': true, 'safari:deviceUDID': udid });
+        caps = await drv.newSession(sessionCaps(udid, runtime), ENGINE === 'appium' ? 900000 : 180000);
         break;
       } catch (e) {
         log(`newSession attempt ${attempt} failed: ${e.message}`);
@@ -469,6 +498,8 @@ async function main() {
   env.runtimes = inv.runtimes.map((r) => r.version);
   const runtime = pickRuntime(inv, process.env.LAB_IOS || '');
   env.runtime = runtime.version;
+  env.engine = ENGINE;
+  env.wda = ENGINE === 'appium' ? (findWda() ? 'prebuilt' : 'build on first session') : null;
   log('env', JSON.stringify(env));
   driverProc = await startDriver();
   const results = [];

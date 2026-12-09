@@ -35,6 +35,11 @@ on:
         required: false
         type: string
         default: "macos-26"
+      engine:
+        description: "appium (XCUITest: real native taps) or safaridriver (Apple's driver: no working taps on CI simulators)"
+        required: false
+        type: string
+        default: "appium"
       allow_trackers:
         description: "Let ad/analytics pixels load (default: blocked, so tests don't pollute clients' Meta/Google data)"
         required: false
@@ -78,6 +83,18 @@ jobs:
           sudo dscacheutil -flushcache; sudo killall -HUP mDNSResponder || true
           echo "trackers blocked: $(grep -c '^0.0.0.0' /etc/hosts) hosts"
 
+      - name: Install Appium + XCUITest driver + prebuilt WebDriverAgent
+        if: ${{ inputs.engine != 'safaridriver' }}
+        run: |
+          npm install -g appium@3 > /dev/null 2>&1 || npm install -g appium
+          appium --version
+          appium driver install xcuitest
+          mkdir -p "$RUNNER_TEMP/wda"
+          appium driver run xcuitest download-wda -- --outdir="$RUNNER_TEMP/wda" --kind=sim --platform=ios \
+            || appium driver run xcuitest download-wda-sim --outdir="$RUNNER_TEMP/wda" \
+            || echo "no prebuilt WDA; Appium will build it (slower)"
+          ls -la "$RUNNER_TEMP/wda" || true
+
       - name: Write step script
         env:
           SCRIPT_B64: ${{ inputs.script_b64 }}
@@ -95,6 +112,8 @@ jobs:
           LAB_SCRIPT: ${{ runner.temp }}/lab/steps.mjs
           LAB_DEVICES: ${{ matrix.device }}
           LAB_IOS: ${{ inputs.ios }}
+          LAB_ENGINE: ${{ inputs.engine }}
+          LAB_WDA_DIR: ${{ runner.temp }}/wda
         run: node device-lab/runner/run.mjs
 
       # The caller's sandbox cannot reach the artifact storage host, but it can read git blobs
